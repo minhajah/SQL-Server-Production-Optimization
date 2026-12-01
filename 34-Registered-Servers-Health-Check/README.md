@@ -1,95 +1,61 @@
-# SQL Server Production Optimization
+# Module 34 – Registered Servers Health Check
 
-A practical framework for assessing, monitoring,
-optimizing and improving existing production
-SQL Server environments.
+## Overview
 
-## Project Objectives
+Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL Server 2019/2022 on Windows; standalone and Always On validation pending. No persistent objects or configuration changes. Use dedicated monitoring connections.
 
-- Production SQL Server health assessment
-- Configuration and security gap analysis
-- Performance troubleshooting and optimization
-- Capacity planning and database growth monitoring
-- High availability and disaster recovery assessment
-- Daily and weekly automated health reporting
-- Continuous production improvement
-- Real-world troubleshooting case studies
+## Scripts
 
-## Project Methodology
-
-Collect -> Analyze -> Recommend -> Implement
--> Validate -> Report -> Document
-
-## Project Modules
-
-| Module | Description | Status |
+| Script | Description | Frequency |
 |---|---|---|
-| 01 | [Server Inventory & Discovery](01-Server-Inventory/) | Developed - prior standalone verification; revised scripts pending retest |
-| 02 | [Server Configuration](02-Server-Configuration/) | Developed - prior standalone verification; revised scripts pending retest |
-| 03 | Database Configuration | Planned |
-| 04 | Backup and Recovery | Planned |
-| 05 | Database Integrity | Planned |
-| 06 | CPU Performance | Planned |
-| 07 | Memory Performance | Planned |
-| 08 | Disk and I/O Performance | Planned |
-| 09 | Wait Statistics | Planned |
-| 10 | TempDB Optimization | Planned |
-| 11 | Index Optimization | Planned |
-| 12 | Statistics Maintenance | Planned |
-| 13 | Query Performance | Planned |
-| 14 | Blocking and Deadlocks | Planned |
-| 15 | Capacity Planning | Planned |
-| 16 | Transaction Log | Planned |
-| 17 | Security Assessment | Planned |
-| 18 | Auditing and Compliance | Planned |
-| 19 | Always On Availability Groups | Planned |
-| 20 | Windows Failover Cluster | Planned |
-| 21 | Maintenance Jobs | Planned |
-| 22 | Monitoring and Alerting | Planned |
-| 23 | Patching and Lifecycle | Planned |
-| 24 | Performance Baseline | Planned |
-| 25 | Final Assessment | Planned |
-| 26 | [Health Data Collection](26-Data-Collection/) | Development baseline - integration and validation pending |
-| 27 | Daily Health Report | Planned |
-| 28 | Weekly Performance Report | Planned |
-| 29 | Monthly Capacity Report | Planned |
-| 30 | [Centralized Monitoring](30-Centralized-Monitoring/) | Development baseline - integration and validation pending |
-| 31 | Automated Email Reporting | Planned |
-| 32 | Health Check Thresholds | Planned |
-| 33 | Improvement Tracking | Planned |
-| 34 | [Registered Servers Health Check](34-Registered-Servers-Health-Check/) | Optional manual monitoring extension - validation pending |
+| [01-Server-Connectivity.sql](01-Server-Connectivity.sql) | Server Connectivity | Daily (Proposed) |
+| [02-SQL-Service-Status.sql](02-SQL-Service-Status.sql) | SQL Service Status | Daily (Proposed) |
+| [03-Database-Status.sql](03-Database-Status.sql) | Database Status | Daily (Proposed) |
+| [04-Always-On-Health.sql](04-Always-On-Health.sql) | Always On Health | Daily (Proposed) |
+| [05-Disk-Space.sql](05-Disk-Space.sql) | Disk Space | Daily (Proposed) |
+| [06-Database-File-Allocation.sql](06-Database-File-Allocation.sql) | Database File Allocation | On demand |
+| [07-Transaction-Log-Utilization.sql](07-Transaction-Log-Utilization.sql) | Transaction Log Utilization | Daily (Proposed) |
+| [08-Backup-Status.sql](08-Backup-Status.sql) | Backup Status | Daily (Proposed) |
+| [09-SQL-Agent-Job-Failures.sql](09-SQL-Agent-Job-Failures.sql) | SQL Agent Job Failures | Daily (Proposed) |
+| [10-CPU-Scheduler-Pressure.sql](10-CPU-Scheduler-Pressure.sql) | CPU Scheduler Pressure | Daily (Proposed) |
+| [11-Memory-Pressure.sql](11-Memory-Pressure.sql) | Memory Pressure | Daily (Proposed) |
+| [12-Blocking-Long-Running-Queries.sql](12-Blocking-Long-Running-Queries.sql) | Blocking Long Running Queries | Daily (Proposed) |
+| [13-Deadlock-History.sql](13-Deadlock-History.sql) | Deadlock History | On demand |
+| [14-TempDB-Utilization.sql](14-TempDB-Utilization.sql) | TempDB Utilization | Daily (Proposed) |
+| [15-Critical-SQL-Server-Errors.sql](15-Critical-SQL-Server-Errors.sql) | Critical SQL Server Errors | On demand |
+| [16-High-Resource-Queries.sql](16-High-Resource-Queries.sql) | High Resource Queries | On demand |
+| [17-Wait-Statistics.sql](17-Wait-Statistics.sql) | Wait Statistics | On demand |
+| [18-IO-Latency.sql](18-IO-Latency.sql) | IO Latency | Daily (Proposed) |
+| [19-Database-Growth-Baseline.sql](19-Database-Growth-Baseline.sql) | Database Growth Baseline | On demand |
+| [20-Maintenance-Job-Status.sql](20-Maintenance-Job-Status.sql) | Maintenance Job Status | Daily (Proposed) |
+| [21-Integrity-Check-Status.sql](21-Integrity-Check-Status.sql) | Integrity Check Status | On demand |
+| [22-Configuration-Review.sql](22-Configuration-Review.sql) | Configuration Review | On demand |
+| [23-Security-Review.sql](23-Security-Review.sql) | Security Review | On demand |
+| [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) | Daily Health Check | Daily (Proposed) |
+| [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql) | Daily Exception Report | Daily (Proposed) |
+| [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql) | Server Health Summary | Daily (Proposed) |
 
-## Reporting Framework
+## Execution Instructions
 
-- Daily SQL Server Health Report
-- Weekly SQL Server Performance Report
-- Monthly Capacity Planning Report
-- Consolidated Enterprise Health Report
-- Production Improvement Report
+Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, right-click group > New Query. Enable merged results. Start with one UAT instance. Compare connected server count against inventory; unreachable instances do not return rows. Run 26 for summary, 25 for exceptions and 24 for details as needed (each independently collects the same 13 daily checks; avoid running all three routinely).
 
-## Framework Design
+## Production Safety
 
-The architecture, development standards, assessment
-methodology and reporting templates are defined in:
+- Read-only diagnostics, session-local temporary tables, no application table scans or remediation.
+- Dedicated connections; lock timeout 5 seconds and low deadlock priority do not bound total query duration.
+- SQL Server 2019 VIEW SERVER STATE; SQL Server 2022 appropriate VIEW SERVER PERFORMANCE STATE / VIEW SERVER SECURITY STATE, msdb job visibility and error-log access as applicable. Verify permissions; do not grant sysadmin just for monitoring.
+- Deadlock ring buffer is limited retention. Error log reads only current log after a 50 MB size check (file can grow after check); severity text requires review. Run these separately, not as routine multi-server queries until tested.
 
-[Framework Design v1.0](Framework-Design.md)
+## Collection Output
 
-All modules must follow the approved framework design.
+Manual SSMS result contract: Server_Name, Capture_Time_UTC, Check_ID, Status, Item, Finding. Script 26 returns a separate single-row summary; 25 may return no rows when no flags exist. This is not the central collector or assessment contract; an adapter would be required for integration. INFO is observational, REVIEW is incomplete coverage/context, and ERROR is collection failure. No flags do not certify health.
 
-## Related Repository
+## Limitations
 
-[SQL Server DBA Toolkit](https://github.com/minhajah/SQL-Server-DBA-Toolkit)
+Daily scripts cover 01–05, 07–12, 14 and 18 only. Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O and plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
 
-## Current development baseline
+## Validation Status
 
-70 SQL scripts across modules 01, 02, 26, 30 and 34 (8 + 8 + 16 + 12 + 26). Module 34 is an optional SSMS extension; the original 01–33 roadmap remains intact. The repository target is SQL Server 2019+ on Windows; other versions require separate validation. The independent offline Python runner is not yet implemented. Initial pilot candidates exclude COL-11, COL-12 and COL-16; all collectors remain disabled until approved tests pass. Retention and alerts remain disabled.
+Static packaging only. SQL compilation, runtime, overhead, permission checks and production approval remain pending. See [Validation Checklist](Validation-Checklist.md).
 
-Documentation baseline: uploaded repository snapshot (2), plus subsequently prepared replacement scripts. GitHub commit equivalence must be verified from a fresh snapshot. No new SQL Server execution or compilation evidence was obtained during consolidation.
-
-## Disclaimer
-
-All scripts must be reviewed and tested before
-execution in production environments.
-
-No confidential production information is published
-in this repository.
+Part of the SQL Server Production Optimization Framework.
