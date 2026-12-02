@@ -6,7 +6,7 @@ Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL
 
 ## Quick Start – Daily Monitoring Workflow
 
-**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all 26 scripts routinely.
+**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all 38 scripts routinely.
 
 | Step | Script / action | When to use |
 |---:|---|---|
@@ -20,7 +20,7 @@ Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL
 
 | Column | Meaning |
 |---|---|
-| Checks_Returned | Distinct monitoring categories returned; expected 13, not 13 passed checks. |
+| Checks_Returned | Distinct monitoring categories returned; expected 14, not 14 passed checks. |
 | Errors | Number of collection error findings. |
 | Critical_Findings | Number of critical findings. |
 | Warnings | Number of warning findings. |
@@ -29,30 +29,110 @@ Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL
 
 **NO FLAGGED FINDINGS:** No routine follow-up is required for the covered checks if all intended instances responded and coverage is verified. This is not a guarantee of overall health. Missing servers, missing categories and collection errors require investigation.
 
-**Example:** `13 | 0 | 0 | 26 | 1 | WARNING` means 13 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
+**Example:** `14 | 0 | 0 | 26 | 1 | WARNING` means 14 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
 
 
 ## Check ID Reference and DBA Troubleshooting
 
-Use this guide with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 13 categories. Multiple findings can belong to one category.
+Use this guide with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 14 categories. Multiple findings can belong to one category.
 
 ### Check ID troubleshooting matrix
 
-| Check ID | Monitoring category / diagnostic script | Trigger or observation (Revision 3) | Investigation / recommended DBA action |
+| Check ID | Monitoring category / diagnostic script | Trigger or observation (Revision 4) | Investigation / recommended DBA action |
 |---:|---|---|---|
 | 01 | [Server Connectivity](01-Server-Connectivity.sql) | INFO: version, CPU, RAM and SQL start time; REVIEW if no rows | Compare registered and connected counts; verify DNS, network, SQL service and login for missing instances. Check unexpected restarts. An unreachable instance cannot return a finding. |
 | 02 | [SQL Service Status](02-SQL-Service-Status.sql) | WARNING: service status not Running | Identify affected service and expected startup policy; SQL Agent or other services may intentionally be stopped. Check service logs and approved change history; do not restart automatically. |
 | 03 | [Database Status](03-Database-Status.sql) | ONLINE = OK; OFFLINE/RESTORING = REVIEW; other non-online states = CRITICAL | Confirm intended restore/offline activity; for recovery pending or suspect, inspect storage, SQL error logs and AG status. Escalate unexpected unavailability; do not detach or force repair. |
-| 04 | [Always On Health](04-Always-On-Health.sql) | CRITICAL: suspended, not synchronizing or disconnected; WARNING: unhealthy synchronization or send/redo queue >1,048,576 KB; REVIEW: missing health or coverage | Verify replica role, availability mode, connectivity, send/redo rates, disk capacity and errors. An asynchronous replica need not be SYNCHRONIZED. Do not force failover or resume blindly. HADR disabled is informational. |
+| 04 | [Always On Health](04-Always-On-Health.sql) | CRITICAL: suspended, not synchronizing or disconnected; WARNING: unhealthy synchronization or send/redo queue >1,048,576 KB; REVIEW: missing health or coverage | Verify replica role, availability mode, connectivity, send/redo rates, disk capacity and errors. For disconnected/not synchronizing replicas or connection timeouts, run [28-Always-On-Endpoint-Diagnostics.sql](28-Always-On-Endpoint-Diagnostics.sql) on both instances and follow the network investigation below. An asynchronous replica need not be SYNCHRONIZED. Do not force failover or resume blindly. HADR disabled is informational. |
 | 05 | [Disk Space](05-Disk-Space.sql) | CRITICAL: free <10%; WARNING: free <20% | Check free GB, growth rate, data/log autogrowth and volume ownership; coordinate capacity expansion or approved cleanup with infrastructure. Only SQL file volumes are covered. Do not delete database files. |
 | 07 | [Transaction Log Utilization](07-Transaction-Log-Utilization.sql) | CRITICAL: >=95% used with non-NOTHING/unknown reuse wait or no estimated growable files; WARNING: >=90% otherwise | Check free log MB, log_reuse_wait_desc, last log backup, active transactions, AG queues and file growth/max size. For LOG_BACKUP verify PPDM and backup execution. Do not shrink or switch recovery model as a quick fix. |
 | 08 | [Backup Status](08-Backup-Status.sql) | REVIEW by default for missing/stale local history, AG databases or non-online databases; WARNING for eligible standalone databases with authoritative local history and unmet policy; OK if local criteria met | Verify last successful full/differential/log backups in PPDM and across replicas; confirm exclusions and recovery model. Example limits: full 8 days, log 120 min, differential 26 hours (disabled by default). Confirm restoreability separately. |
 | 09 | [SQL Agent Job Failures](09-SQL-Agent-Job-Failures.sql) | WARNING: failed job outcome within last 24 hours of visible retained history | Review job and failed step messages, subsequent successful runs, schedule and impact. Resolve root cause before approved rerun. INFO with no failures is not proof of complete job visibility. |
 | 10 | [CPU Scheduler Pressure](10-CPU-Scheduler-Pressure.sql) | WARNING: total runnable tasks > visible online scheduler count; CPU ring-buffer estimate INFO or REVIEW if invalid/stale (>180 seconds) | Repeat samples during workload; inspect [high-resource queries](16-High-Resource-Queries.sql), plans, logical reads and waits. Correlate with OS/hypervisor CPU before requesting additional vCPU. |
 | 11 | [Memory Pressure](11-Memory-Pressure.sql) | WARNING: OS/SQL low-memory signal or pending memory grants >0 | Review sustained pending grants, OS available memory, SQL max memory, PLE trends and expensive queries. High RAM usage alone is not pressure; do not raise memory limits without OS headroom. |
-| 12 | [Blocking and Long-Running Queries](12-Blocking-Long-Running-Queries.sql) | WARNING: blocked request or blocker; REVIEW: other matching long-running requests (>300,000 ms); INFO: confirmed nonblocking CDC WAITFOR with zero open transactions | Identify head blocker, session owner, query, transaction age and wait type. Confirm CDC job identity and open transactions. Check sleeping blockers separately; report is limited to matching active requests (top 50). Never kill sessions based on elapsed time alone. |
+| 12 | [Blocking and Long-Running Queries](12-Blocking-Long-Running-Queries.sql) | WARNING: blocked request or blocker; REVIEW: other matching long-running requests (>300,000 ms); REVIEW: possible CDC WAITFOR; verify identity manually | Identify head blocker, session owner, query, transaction age and wait type. Confirm CDC job identity and open transactions. Check sleeping blockers separately; report is limited to matching active requests (top 50). Never kill sessions based on elapsed time alone. |
 | 14 | [TempDB Utilization](14-TempDB-Utilization.sql) | INFO: allocated data, unallocated space, version store and internal objects; no utilization warning threshold in consolidated report | Check remaining data/log capacity, version store growth, long transactions and tempdb contention; inspect file layout and disk headroom. INFO does not rule out pressure. |
 | 18 | [I/O Latency](18-IO-Latency.sql) | WARNING: current read/write >30 ms with >=10 operations in that direction; REVIEW: invalid sample or high historical latency (>30 ms with >=100 historical operations) and insufficient current activity; INFO: low activity otherwise | Identify database, logical file, type and physical volume. Repeat 30-second samples under representative workload; correlate with PAGEIOLATCH, WRITELOG and OS/storage metrics. Escalate sustained latency with evidence, not historical averages alone. |
+| 27 | [OS Uptime Assessment](27-OS-Uptime-Assessment.sql) | OK: <35 days; INFO: 35–<45; WARNING: 45–<90; CRITICAL: >=90 | Verify Windows patch completion and actual pending reboot with Infrastructure; arrange approved rolling maintenance after checking AG synchronization and cluster quorum. Never restart automatically. |
+
+### Advanced investigation – run only on the affected instance
+
+After the basic Check ID script, use these follow-ups if the cause remains unclear. Scripts 28–38 return multiple result sets and are **not new daily Check IDs**. Execute separately on the affected instance(s), not on a multi-server group. Verify permissions, capture timestamps and repeat samples where needed. Do not publish internal results.
+
+| Check ID | Follow-up SQL script | Investigation / next action |
+|---|---|---|
+| 04 | [28-Always-On-Endpoint-Diagnostics.sql](28-Always-On-Endpoint-Diagnostics.sql) | Check endpoint state, port, errors and bidirectional TCP connectivity. |
+| 04 / 27 | [29-Cluster-Quorum-Assessment.sql](29-Cluster-Quorum-Assessment.sql) | Before rolling maintenance: quorum, votes and witness; confirm with Infra/WSFC. |
+| 04 | [30-AG-Synchronization-Diagnostics.sql](30-AG-Synchronization-Diagnostics.sql) | Repeat queue samples; investigate suspended databases and recovery errors. |
+| 10 | [31-CPU-Root-Cause-Analysis.sql](31-CPU-Root-Cause-Analysis.sql) | Repeat scheduler samples; correlate CPU with expensive requests and host metrics. |
+| 11 | [32-Memory-Root-Cause-Analysis.sql](32-Memory-Root-Cause-Analysis.sql) | Verify sustained grants, OS pressure and memory configuration. |
+| 18 / 05 | [33-Storage-Performance-Diagnostics.sql](33-Storage-Performance-Diagnostics.sql) | Compare interval latency, volume headroom and storage metrics. |
+| 14 / 18 | [34-TempDB-Diagnostics.sql](34-TempDB-Diagnostics.sql) | Check tempdb space, file configuration and allocation waits. |
+| 07 | [35-Transaction-Log-Diagnostics.sql](35-Transaction-Log-Diagnostics.sql) | Identify truncation holdup, growth limits and active transactions. |
+| 12 | [36-Blocking-Root-Cause-Analysis.sql](36-Blocking-Root-Cause-Analysis.sql) | Trace blocker relationships and sleeping open transactions. |
+| 10 / 11 / 12 | [37-Query-Performance-Diagnostics.sql](37-Query-Performance-Diagnostics.sql) | Identify expensive statements; inspect one selected cached plan if necessary. |
+| 08 / 09 | [38-Backup-Failure-Diagnostics.sql](38-Backup-Failure-Diagnostics.sql) | Check local backup evidence and failed jobs; confirm PPDM catalog and restore readiness. |
+
+### Windows maintenance verification (manual, on demand)
+
+SQL uptime does not prove that a reboot is pending. Infra should verify the patch-management system and these common Windows indicators on each affected host. They are not exhaustive. Run PowerShell with approved permissions; do not enable xp_cmdshell or remote execution from SQL Server.
+
+```powershell
+Get-CimInstance Win32_OperatingSystem | Select-Object CSName,LastBootUpTime
+Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
+# On a WSFC node with FailoverClusters module and approved access:
+Get-ClusterQuorum
+Get-Cluster | Select-Object Name,DynamicQuorum,WitnessDynamicWeight
+Get-ClusterNode | Select-Object Name,State,NodeWeight,DynamicWeight
+```
+
+An absent indicator is not proof of patch compliance. Never approve node shutdown based solely on SQL quorum metadata or uptime. For two-node clusters without a witness, explicitly verify the planned outage scenario with Infra before maintenance.
+
+### Check ID 04 – Always On endpoint and network investigation
+
+Use [28-Always-On-Endpoint-Diagnostics.sql](28-Always-On-Endpoint-Diagnostics.sql) when Check ID 04 reports DISCONNECTED / NOT SYNCHRONIZING or the SQL error log reports a replica connection timeout. This is an **on-demand follow-up**, not a new daily Check ID. Execute separately on both affected SQL instances; do not run the multi-result diagnostic across all production servers.
+
+1. Verify the endpoint exists, is STARTED, and note the actual configured port and each replica endpoint URL. Compare last connection error timestamps with the incident time.
+2. Check database suspension, state and queues. Secondary runtime metadata is limited to the local replica; inspect both sides.
+3. On each replica **Windows host**, use PowerShell to inspect the local port and owning process. Replace the example port with the actual local endpoint port:
+
+   ```powershell
+   $Port = 5022
+   Get-NetTCPConnection -LocalPort $Port | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess
+   # Alternative:
+   netstat -ano | findstr ":5022"
+   ```
+
+4. From Server 1 test Server 2, and from Server 2 test Server 1. Use the destination's actual configured endpoint hostname and port. Repeat with its intended IP address if the hostname test fails. Run these commands from the replica hosts, not the automation server.
+
+   ```powershell
+   Test-NetConnection -ComputerName '<peer-endpoint-hostname>' -Port 5022 -InformationLevel Detailed
+   Test-NetConnection -ComputerName '<peer-endpoint-IP>' -Port 5022 -InformationLevel Detailed
+   ```
+
+5. On the destination host of a failed connection, inspect firewall profiles and explicit local-port rules (read-only, elevated access may be required):
+
+   ```powershell
+   Get-NetFirewallProfile | Select-Object Name,Enabled,DefaultInboundAction
+   Get-NetFirewallPortFilter | Where-Object {$_.LocalPort -eq '5022'} | Get-NetFirewallRule | Select-Object DisplayName,Enabled,Direction,Action,Profile
+   ```
+
+   This rule listing is not an effective firewall-policy audit: ranges, Any-port rules, address scopes, profiles, application rules, IPsec, Group Policy and external firewalls may matter. Infra should verify both source outbound and destination inbound policies and the network path.
+
+| Evidence | Next action |
+|---|---|
+| Endpoint missing/stopped or no matching listener | Review SQL configuration, startup errors and process ownership; no automatic endpoint restart. |
+| Hostname fails but intended IP succeeds | Investigate DNS/address selection. |
+| Server 1 → Server 2 fails; reverse succeeds; Server 2 endpoint started/listening | Escalate failed direction to Infra; check bind address, source outbound, destination inbound and network routing/firewall. Existing ESTABLISHED sessions do not prove new connections work. |
+| Both directions fail | Investigate both endpoints and network paths. |
+| Both TCP tests succeed but AG disconnected | Investigate endpoint authentication, effective permissions, service accounts, encryption, SQL errors and resource pressure; TCP success alone is not HADR authentication success. |
+| Connectivity restored | Re-run 04 on affected instances; verify state, suspension and queue progress, then 26. Asynchronous healthy replicas may remain SYNCHRONIZING. |
+
+Record timestamps, source/destination IPs, destination port, endpoint status, listener ownership, TCP test results and replica error details in an internal incident record. Do not publish production outputs to GitHub. Do not restart, force failover, remove/rejoin databases, change endpoint settings or firewall rules solely based on the diagnostic. Any corrective action requires approval and verification.
+
+Microsoft reference: [Troubleshoot Always On availability groups configuration](https://learn.microsoft.com/en-us/sql/database-engine/availability-groups/windows/troubleshoot-always-on-availability-groups-configuration-sql-server) and [Availability replica is disconnected](https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/availability-groups/availability-replica-is-disconnected).
 
 ### Status interpretation
 
@@ -74,11 +154,11 @@ Illustrative values only; not production inventory.
 | 07 | Log used 99%; reuse wait LOG_BACKUP | Immediate check of backup completion, free log MB and disk/autogrowth capacity. |
 | 08 | No local full/log history | Reconcile PPDM and AG replica history; do not assume backup failure or ignore an unverified backup. |
 | 18 | Historical write 230 ms; fewer than 10 current writes | Repeat sampling under workload; current sustained latency is not established. |
-| 12 | WAITFOR for days; confirmed CDC capture, no blocking or open transactions | INFO under Revision 3; verify capture health and do not terminate normal CDC processing. |
+| 12 | WAITFOR for days; confirmed CDC capture, no blocking or open transactions | REVIEW until verified; verify capture health and do not terminate normal CDC processing. |
 
 ### Follow-up, tracking and verification
 
-1. Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql). Verify all intended instances connected and 13 categories returned per instance. A category can return ERROR or REVIEW, so the count is not a pass count.
+1. Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql). Verify all intended instances connected and 14 categories returned per instance. A category can return ERROR or REVIEW, so the count is not a pass count.
 2. Prioritize CRITICAL findings and collection ERRORs, then WARNING and REVIEW. Summary precedence is CRITICAL > ERROR > WARNING > REVIEW > NO FLAGGED FINDINGS. Counts refer to findings, not unique root causes.
 3. Run [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql) on affected instances/groups. Use Check_ID and Item to select the diagnostic script above.
 4. Run [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) only when full details are required. Each report independently collects data, including the 30-second I/O sample; results may differ between runs.
@@ -101,10 +181,11 @@ These scripts are available for follow-up, but their numbers are not returned as
 | [21-Integrity-Check-Status.sql](21-Integrity-Check-Status.sql) | Review recorded integrity-check status; verify maintenance evidence. Do not launch CHECKDB across all production instances automatically. |
 | [22-Configuration-Review.sql](22-Configuration-Review.sql) | Review configuration against approved baseline; do not apply changes automatically. |
 | [23-Security-Review.sql](23-Security-Review.sql) | Review login/security findings with approved access inventory. |
+| [28-Always-On-Endpoint-Diagnostics.sql](28-Always-On-Endpoint-Diagnostics.sql) | Investigate replica endpoint, last connection error, suspension and transport (Check ID 04 follow-up). |
 
 ## Execution Instructions
 
-Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, right-click group > New Query. Enable merged results. Start with one UAT instance. Compare connected server count against inventory; unreachable instances do not return rows. Run 26 for summary, 25 for exceptions and 24 for details as needed (each independently collects the same 13 daily checks; avoid running all three routinely).
+Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, right-click group > New Query. Enable merged results. Start with one UAT instance. Compare connected server count against inventory; unreachable instances do not return rows. Run 26 for summary, 25 for exceptions and 24 for details as needed (each independently collects the same 14 daily checks; avoid running all three routinely).
 
 ## Scripts
 
@@ -136,18 +217,49 @@ Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, rig
 | [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) | Daily Health Check | Daily (Proposed) |
 | [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql) | Daily Exception Report | Daily (Proposed) |
 | [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql) | Server Health Summary | Daily (Proposed) |
+| [27-OS-Uptime-Assessment.sql](27-OS-Uptime-Assessment.sql) | OS uptime and maintenance review | On demand (Check ID 27) |
+| [28-Always-On-Endpoint-Diagnostics.sql](28-Always-On-Endpoint-Diagnostics.sql) | Always On endpoint and connection investigation | On demand (Check ID 04 follow-up) |
+| [29-Cluster-Quorum-Assessment.sql](29-Cluster-Quorum-Assessment.sql) | Before rolling maintenance: quorum, votes and witness; confirm with Infra/WSFC. | On demand (Check ID 04 / 27 follow-up) |
+| [30-AG-Synchronization-Diagnostics.sql](30-AG-Synchronization-Diagnostics.sql) | Repeat queue samples; investigate suspended databases and recovery errors. | On demand (Check ID 04 follow-up) |
+| [31-CPU-Root-Cause-Analysis.sql](31-CPU-Root-Cause-Analysis.sql) | Repeat scheduler samples; correlate CPU with expensive requests and host metrics. | On demand (Check ID 10 follow-up) |
+| [32-Memory-Root-Cause-Analysis.sql](32-Memory-Root-Cause-Analysis.sql) | Verify sustained grants, OS pressure and memory configuration. | On demand (Check ID 11 follow-up) |
+| [33-Storage-Performance-Diagnostics.sql](33-Storage-Performance-Diagnostics.sql) | Compare interval latency, volume headroom and storage metrics. | On demand (Check ID 18 / 05 follow-up) |
+| [34-TempDB-Diagnostics.sql](34-TempDB-Diagnostics.sql) | Check tempdb space, file configuration and allocation waits. | On demand (Check ID 14 / 18 follow-up) |
+| [35-Transaction-Log-Diagnostics.sql](35-Transaction-Log-Diagnostics.sql) | Identify truncation holdup, growth limits and active transactions. | On demand (Check ID 07 follow-up) |
+| [36-Blocking-Root-Cause-Analysis.sql](36-Blocking-Root-Cause-Analysis.sql) | Trace blocker relationships and sleeping open transactions. | On demand (Check ID 12 follow-up) |
+| [37-Query-Performance-Diagnostics.sql](37-Query-Performance-Diagnostics.sql) | Identify expensive statements; inspect one selected cached plan if necessary. | On demand (Check ID 10 / 11 / 12 follow-up) |
+| [38-Backup-Failure-Diagnostics.sql](38-Backup-Failure-Diagnostics.sql) | Check local backup evidence and failed jobs; confirm PPDM catalog and restore readiness. | On demand (Check ID 08 / 09 follow-up) |
 
 ## Collection Output
 
 Individual checks now use typed, metric-specific columns. Enable SSMS Add server name to results, especially for 07 (native DBCC output) and 15 (native procedure output). Scripts 24–25 retain Server_Name, Capture_Time_UTC, Check_ID, Status, Item, Finding. Script 26 returns a separate single-row summary; 25 may return no rows when no flags exist. This is not the central collector or assessment contract; an adapter would be required for integration. INFO is observational, REVIEW is incomplete coverage/context, and ERROR is collection failure. No flags do not certify health.
 
+## Advanced diagnostics extension (Scripts 29–38)
+
+- Ten on-demand SQL scripts added; no changes to existing SQL files or the 14 daily checks.
+- Script 33 uses a 30-second interval and a session-local table variable. Other new scripts do not explicitly create tables.
+- SQL Server runtime validation, permissions and overhead verification remain pending. Script 37 ranks cached statements and may be moderately expensive on large plan caches; use only when needed.
+
+## Revision 4 follow-up – Always On incident diagnostics
+
+- Added Script 28 and the Check ID 04 network investigation runbook. No changes to daily reports, thresholds or 14-check coverage. Windows commands are manual, read-only and run on replica hosts; no PowerShell dependency for daily monitoring. Script 28 has multiple result sets and requires individual execution and UAT validation.
+
+## Revision 4 – OS uptime and monthly patching review
+
+- Script 01 adds estimated Windows boot time (UTC), Windows uptime and SQL uptime. Script 27 provides dedicated diagnosis; both use direct SELECT without temporary tables.
+- Scripts 24–26 now include Check ID 27; expect 14 distinct categories. Summary columns remain unchanged. INFO findings are visible in 24 or 27, not in the exception report or summary flag counts.
+- Default thresholds: INFO 35 days, WARNING 45 days, CRITICAL 90 days. Edit the three @RSUptime...Days variables consistently in 24–27 if policy changes. Thresholds are internal maintenance-review defaults, not vendor requirements or proof of service impact.
+- Windows uptime uses ms_ticks; estimated boot UTC uses current UTC minus elapsed ticks. SQL uptime uses the difference between ms_ticks and sqlserver_start_time_ms_ticks. Confirm actual pending reboot and patch compliance through the OS/Infrastructure team; the scripts do not read registry or restart anything.
+- Prior CDC and NULL aggregate fixes are retained. For two-node clusters, verify quorum and witness before any approved shutdown; validate secondary health and synchronization before planned failover.
+- Revision 4 is not runtime validated. Test 01, 27 and 24–26 with actual monitoring credentials on UAT before production rollout.
+
 ## Revision 3 – production pilot feedback
 
 - 07 uses DBCC LOGSPACE with a session-local table variable to join reuse and growth metadata. >=95% with non-NOTHING reuse wait or no estimated growth capacity is CRITICAL; >=90% is WARNING. Growth capacity is an estimate, not a guarantee; volume space can change and file caps apply.
 - 08 and 24–26 use the same configurable backup thresholds: full 8 days, log 120 minutes, differential 26 hours (disabled by default). Local history is not authoritative by default; missing/stale local history is REVIEW, never a confirmed PPDM failure. Set @RSLocalHistoryAuthoritative=1 only after validating that local history is authoritative for standalone databases. AG always requires reconciliation. Backup timestamps are server-local. Local history is not proof of restoreability or backup chain integrity.
-- 12 uses the CDC capture job ID from msdb.dbo.cdc_jobs and SQL Agent program name; only unblocked, nonblocking WAITFOR with zero open transactions is INFO. Other sessions remain visible. Requires visibility of CDC job metadata; if identity does not match, retain REVIEW.
+- 12 uses database CDC-enabled metadata and session evidence; no dependency on msdb.dbo.cdc_jobs. Potential CDC sessions remain REVIEW; blocking warnings are preserved.
 - 18 and 24–26 take two file DMV snapshots 30 seconds apart using a session-local table variable. Current warning: >30 ms with >=10 operations in that direction. High historical latency with insufficient current activity remains REVIEW. Invalid samples remain REVIEW. Short samples are not evidence of sustained latency; repeat under workload. Snapshot file churn can limit coverage. No workload is generated.
-- 24–26 retain the original 13 checks and output schemas. Run one report at a time; each now includes a 30-second WAITFOR. Do not run all three routinely.
+- 24–26 retain the 14 checks and output schemas. Run one report at a time; each now includes a 30-second WAITFOR. Do not run all three routinely.
 - Revision 3 is statically reviewed, not SQL Server runtime validated. The prior pilot results do not validate the new code.
 
 ## Production Safety
@@ -159,7 +271,7 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 
 ## Limitations
 
-Daily scripts cover 01–05, 07–12, 14 and 18 only. Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
+Daily scripts cover 01–05, 07–12, 14, 18 and 27 only. Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
 
 ## Validation Status
 
@@ -169,12 +281,12 @@ Part of the SQL Server Production Optimization Framework.
 
 ## Production validation reminder
 
-This is a documentation-only troubleshooting guide for Revision 3. Thresholds are implementation defaults, not universal SLAs. Validate against the organization's backup and capacity policies. SQL runtime validation and production approval remain required; do not execute remediation commands across Registered Servers groups.
+This troubleshooting guide covers Revision 4. Thresholds are implementation defaults, not universal SLAs. Validate against the organization's backup and capacity policies. SQL runtime validation and production approval remain required; do not execute remediation commands across Registered Servers groups.
 
 ## Revision 2 notes (historical; superseded where Revision 3 differs)
 
 - Individual queries do not use CREATE TABLE. 07 uses read-only DBCC SQLPERF(LOGSPACE); see 03 for log reuse waits. 15 uses a table variable (tempdb-backed) for log inventory. 24–26 retain temporary staging for per-check failure isolation.
 - Run in a dedicated monitoring connection; individual queries report native errors. Empty result sets are not proof of health.
-- The daily scripts retain the original 13-check coverage and example thresholds. AG backups always require cross-replica/PPDM reconciliation.
+- The daily scripts retain the original 13-check coverage (historical) and example thresholds. AG backups always require cross-replica/PPDM reconciliation.
 - CPU ring-buffer values are best-effort and not a supported performance SLA.
 - Do not run all groups until standalone and AG UAT validation succeeds.
