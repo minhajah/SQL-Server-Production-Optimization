@@ -20,3 +20,12 @@
 - [ ] Verify 24–26 agree for stable workload and report all 13 check IDs.
 - [ ] Check CPU, duration, logical reads and tempdb impact on UAT and one approved production pilot.
 - [ ] Confirm PPDM backup SLA and AG replica coverage.
+
+## Revision 3
+
+- [ ] Validate 07 with nearly full logs, disabled growth and LOG_BACKUP.
+- [ ] Confirm local backup policy, missing history, AG and PPDM cases.
+- [ ] Confirm CDC job match, unrecognized WAITFOR, blockers and open transactions.
+- [ ] Compare 18 interval and cumulative metrics under active and idle workloads.
+- [ ] Re-run 24-26 on UAT and verify 13 check IDs and unchanged result schemas.
+- [ ] Validate 30-second sampling and permission/overhead on one approved production pilot.

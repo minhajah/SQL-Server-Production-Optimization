@@ -104,16 +104,31 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-IF OBJECT_ID('tempdb..#RS34Log') IS NOT NULL DROP TABLE #RS34Log;
-    CREATE TABLE #RS34Log (DatabaseName nvarchar(128), LogSizeMB float, UsedPct float, LogStatus int);
-    INSERT #RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
-    INSERT #RS34Findings SELECT 7, CASE WHEN UsedPct>=90 THEN 'WARNING' ELSE 'INFO' END,DatabaseName,CONCAT('Log MB=',LogSizeMB,'; used %=',UsedPct,'; reuse wait=',d.log_reuse_wait_desc) FROM #RS34Log AS l LEFT JOIN sys.databases AS d ON d.name=l.DatabaseName;
-    DROP TABLE #RS34Log;
+DECLARE @RS34Log TABLE (DatabaseName nvarchar(128), LogSizeMB float, UsedPct float, LogStatus int);
+INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
+;WITH L AS (
+    SELECT l.*, d.log_reuse_wait_desc,
+        g.GrowableFiles, g.MinVolumeFreeMB,
+        CASE WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
+             WHEN l.UsedPct >= 90 THEN 'WARNING' ELSE 'INFO' END AS Status
+    FROM @RS34Log l LEFT JOIN sys.databases d ON d.name=l.DatabaseName
+    OUTER APPLY (
+        SELECT SUM(CASE WHEN f.growth>0 AND (f.max_size=-1 OR f.max_size>f.size)
+                         AND v.available_bytes >= x.NextGrowthBytes
+                         AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
+                        THEN 1 ELSE 0 END) AS GrowableFiles,
+               MIN(v.available_bytes/1048576.0) AS MinVolumeFreeMB
+        FROM sys.master_files f
+        OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v
+        CROSS APPLY (SELECT CASE WHEN f.is_percent_growth=1 THEN CEILING(CONVERT(decimal(28,4),f.size)*f.growth/100.0/8)*65536 ELSE CONVERT(bigint,f.growth)*8192 END AS NextGrowthBytes) x
+        WHERE f.database_id=d.database_id AND f.type=1 AND f.state=0
+    ) g
+)
+INSERT #RS34Findings SELECT 7,Status,DatabaseName,CONCAT('Log MB=',LogSizeMB,'; used %=',UsedPct,'; free MB=',CAST(LogSizeMB*(100-UsedPct)/100 AS decimal(19,2)),'; reuse wait=',log_reuse_wait_desc,'; files with estimated growth capacity=',GrowableFiles,'; minimum log volume free MB=',MinVolumeFreeMB) FROM L;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=7) INSERT #RS34Findings VALUES (7,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
     INSERT #RS34Findings VALUES (7,'ERROR','Check failed',ERROR_MESSAGE());
-    IF OBJECT_ID('tempdb..#RS34Log') IS NOT NULL DROP TABLE #RS34Log;
 END CATCH;
 
 ------------------------------------------------------------
@@ -121,8 +136,37 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-    INSERT #RS34Findings
-    SELECT 8, CASE WHEN d.group_database_id IS NOT NULL OR d.state_desc<>'ONLINE' THEN 'REVIEW' WHEN b.full_date IS NULL OR b.full_date<DATEADD(day,-8,GETDATE()) THEN 'WARNING' WHEN d.recovery_model_desc IN ('FULL','BULK_LOGGED') AND (b.log_date IS NULL OR b.log_date<DATEADD(hour,-2,GETDATE())) THEN 'WARNING' ELSE 'OK' END,d.name,CONCAT('Local msdb only; full=',CONVERT(varchar(30),b.full_date,121),'; diff=',CONVERT(varchar(30),b.diff_date,121),'; log=',CONVERT(varchar(30),b.log_date,121),'; recovery=',d.recovery_model_desc) FROM sys.databases d OUTER APPLY (SELECT MAX(CASE WHEN type='D' THEN backup_finish_date END) full_date,MAX(CASE WHEN type='I' THEN backup_finish_date END) diff_date,MAX(CASE WHEN type='L' THEN backup_finish_date END) log_date FROM msdb.dbo.backupset b WHERE b.database_name=d.name AND b.backup_finish_date>=DATEADD(day,-30,GETDATE())) b WHERE d.database_id<>2 AND d.source_database_id IS NULL;
+-- Example thresholds, not confirmed PPDM policy. Set consistently in 08 and 24-26.
+DECLARE @RSFullDays int=8, @RSLogMinutes int=120, @RSDiffHours int=26,
+        @RSRequireDiff bit=0, @RSLocalHistoryAuthoritative bit=0;
+DECLARE @RSBackupNow datetime=GETDATE(); -- msdb backup dates are server-local
+;WITH B AS (
+    SELECT d.name AS Database_Name,d.recovery_model_desc,d.state_desc,d.group_database_id,
+           b.Full_Date,b.Diff_Date,b.Log_Date
+    FROM sys.databases d
+    OUTER APPLY (SELECT MAX(CASE WHEN type='D' THEN backup_finish_date END) AS Full_Date,
+                        MAX(CASE WHEN type='I' THEN backup_finish_date END) AS Diff_Date,
+                        MAX(CASE WHEN type='L' THEN backup_finish_date END) AS Log_Date
+                 FROM msdb.dbo.backupset b WHERE b.database_name=d.name
+                 AND b.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) b
+    WHERE d.database_id<>2 AND d.source_database_id IS NULL
+), R AS (
+    SELECT *, CASE WHEN state_desc<>'ONLINE' THEN 'Database not online'
+         WHEN group_database_id IS NOT NULL THEN 'AG: reconcile replica and PPDM history'
+         WHEN Full_Date IS NULL THEN 'No local full history in 30 days'
+         WHEN Full_Date> @RSBackupNow OR Log_Date>@RSBackupNow OR Diff_Date>@RSBackupNow THEN 'Backup timestamp later than local clock'
+         WHEN Full_Date<DATEADD(day,-@RSFullDays,@RSBackupNow) THEN 'Local full older than threshold'
+         WHEN recovery_model_desc IN ('FULL','BULK_LOGGED') AND Log_Date IS NULL THEN 'No local log history in 30 days'
+         WHEN recovery_model_desc IN ('FULL','BULK_LOGGED') AND Log_Date<DATEADD(minute,-@RSLogMinutes,@RSBackupNow) THEN 'Local log older than threshold'
+         WHEN @RSRequireDiff=1 AND (Diff_Date IS NULL OR Diff_Date<DATEADD(hour,-@RSDiffHours,@RSBackupNow)) THEN 'Local differential missing or older than threshold'
+         ELSE 'Local history meets configured thresholds' END AS Reason
+    FROM B
+), A AS (
+    SELECT *, CASE WHEN Reason='Local history meets configured thresholds' THEN 'OK'
+                   WHEN state_desc<>'ONLINE' OR group_database_id IS NOT NULL OR @RSLocalHistoryAuthoritative=0 OR Reason='Backup timestamp later than local clock' THEN 'REVIEW'
+                   ELSE 'WARNING' END AS Status FROM R
+)
+INSERT #RS34Findings SELECT 8,Status,Database_Name,CONCAT(Reason,'; local msdb only; full=',CONVERT(varchar(30),Full_Date,121),'; diff=',CONVERT(varchar(30),Diff_Date,121),'; log=',CONVERT(varchar(30),Log_Date,121),'; log age min=',DATEDIFF_BIG(minute,Log_Date,@RSBackupNow),'; log threshold min=',@RSLogMinutes,'; recovery=',recovery_model_desc) FROM A;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=8) INSERT #RS34Findings VALUES (8,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
@@ -193,8 +237,22 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-    INSERT #RS34Findings
-    SELECT TOP (50) 12, CASE WHEN blocking_session_id<>0 THEN 'WARNING' ELSE 'REVIEW' END,CONCAT('Session ',session_id),CONCAT('DB=',DB_NAME(database_id),'; blocker=',blocking_session_id,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; query hash=',CONVERT(varchar(18),query_hash,1)) FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND session_id IN (SELECT session_id FROM sys.dm_exec_sessions WHERE is_user_process=1) AND (blocking_session_id<>0 OR total_elapsed_time>300000) ORDER BY total_elapsed_time DESC;
+;WITH Q AS (
+    SELECT r.session_id,DB_NAME(r.database_id) AS Database_Name,s.program_name,
+           r.blocking_session_id,r.total_elapsed_time,r.cpu_time,r.logical_reads,r.wait_type,r.wait_time,r.command,
+           r.open_transaction_count,CONVERT(varchar(18),r.query_hash,1) AS Query_Hash,
+           CASE WHEN EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id) THEN 1 ELSE 0 END AS Is_Blocker,
+           CASE WHEN r.command='WAITFOR' AND r.wait_type='WAITFOR'
+                 AND EXISTS (SELECT 1 FROM msdb.dbo.cdc_jobs j WHERE j.job_type='capture' AND j.database_id=r.database_id
+                     AND s.program_name LIKE 'SQLAgent - TSQL JobStep (Job '+CONVERT(varchar(34),CONVERT(binary(16),j.job_id),1)+' : Step %') THEN 1 ELSE 0 END AS CDC_Capture
+    FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
+    WHERE s.is_user_process=1 AND r.session_id<>@@SPID
+      AND (r.blocking_session_id<>0 OR r.total_elapsed_time>300000 OR EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id))
+), C AS (
+    SELECT *, CASE WHEN blocking_session_id<>0 OR Is_Blocker=1 THEN 'WARNING'
+          WHEN CDC_Capture=1 AND open_transaction_count=0 THEN 'INFO' ELSE 'REVIEW' END AS Status FROM Q
+)
+INSERT #RS34Findings SELECT TOP (50) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; CDC capture match=',CDC_Capture,'; program=',program_name,'; query hash=',Query_Hash) FROM C ORDER BY CASE Status WHEN 'WARNING' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END,total_elapsed_time DESC;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=12) INSERT #RS34Findings VALUES (12,CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 OR IS_SRVROLEMEMBER('sysadmin')=1 THEN 'OK' ELSE 'REVIEW' END,'Coverage','No matching active requests at sample time');
 END TRY
 BEGIN CATCH
@@ -219,8 +277,34 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-    INSERT #RS34Findings
-    SELECT 18, CASE WHEN (v.num_of_reads>=100 AND v.io_stall_read_ms*1.0/NULLIF(v.num_of_reads,0)>30) OR (v.num_of_writes>=100 AND v.io_stall_write_ms*1.0/NULLIF(v.num_of_writes,0)>30) THEN 'WARNING' ELSE 'INFO' END,CONCAT(DB_NAME(v.database_id),'/',f.name),CONCAT('Read ms=',CAST(v.io_stall_read_ms*1.0/NULLIF(v.num_of_reads,0) AS decimal(19,2)),'; write ms=',CAST(v.io_stall_write_ms*1.0/NULLIF(v.num_of_writes,0) AS decimal(19,2)),'; reads=',v.num_of_reads,'; writes=',v.num_of_writes,'; cumulative') FROM sys.dm_io_virtual_file_stats(NULL,NULL) v JOIN sys.master_files f ON f.database_id=v.database_id AND f.file_id=v.file_id;
+-- Two metadata snapshots; no workload generation. Default interval is 30 seconds.
+DECLARE @RSIO TABLE (database_id int,file_id int,file_guid uniqueidentifier,physical_name nvarchar(260),sample_ms bigint,reads bigint,writes bigint,read_stall bigint,write_stall bigint,PRIMARY KEY(database_id,file_id));
+DECLARE @RSIOStart datetime2(7)=SYSUTCDATETIME();
+INSERT @RSIO SELECT v.database_id,v.file_id,f.file_guid,f.physical_name,v.sample_ms,v.num_of_reads,v.num_of_writes,v.io_stall_read_ms,v.io_stall_write_ms
+FROM sys.dm_io_virtual_file_stats(NULL,NULL) v JOIN sys.master_files f ON f.database_id=v.database_id AND f.file_id=v.file_id;
+WAITFOR DELAY '00:00:30';
+;WITH D AS (
+    SELECT DB_NAME(v.database_id) AS Database_Name,f.name AS Logical_File,f.type_desc AS File_Type,f.physical_name,
+           v.num_of_reads AS Total_Reads,v.num_of_writes AS Total_Writes,
+           CAST(v.io_stall_read_ms*1.0/NULLIF(v.num_of_reads,0) AS decimal(19,2)) AS Historical_Read_MS,
+           CAST(v.io_stall_write_ms*1.0/NULLIF(v.num_of_writes,0) AS decimal(19,2)) AS Historical_Write_MS,
+           CASE WHEN b.database_id IS NOT NULL AND v.sample_ms>b.sample_ms AND f.physical_name=b.physical_name
+                     AND (f.file_guid=b.file_guid OR (f.file_guid IS NULL AND b.file_guid IS NULL))
+                     AND v.num_of_reads>=b.reads AND v.num_of_writes>=b.writes AND v.io_stall_read_ms>=b.read_stall AND v.io_stall_write_ms>=b.write_stall THEN 1 ELSE 0 END AS ValidSample,
+           v.num_of_reads-b.reads AS DeltaReads,v.num_of_writes-b.writes AS DeltaWrites,
+           v.io_stall_read_ms-b.read_stall AS DeltaReadStall,v.io_stall_write_ms-b.write_stall AS DeltaWriteStall
+    FROM sys.dm_io_virtual_file_stats(NULL,NULL) v JOIN sys.master_files f ON f.database_id=v.database_id AND f.file_id=v.file_id
+    LEFT JOIN @RSIO b ON b.database_id=v.database_id AND b.file_id=v.file_id
+), M AS (
+    SELECT *, CASE WHEN ValidSample=1 THEN CAST(DeltaReadStall*1.0/NULLIF(DeltaReads,0) AS decimal(19,2)) END AS Current_Read_MS,
+              CASE WHEN ValidSample=1 THEN CAST(DeltaWriteStall*1.0/NULLIF(DeltaWrites,0) AS decimal(19,2)) END AS Current_Write_MS FROM D
+), I AS (
+    SELECT *, CASE WHEN ValidSample=0 THEN 'REVIEW'
+         WHEN (DeltaReads>=10 AND Current_Read_MS>30) OR (DeltaWrites>=10 AND Current_Write_MS>30) THEN 'WARNING'
+         WHEN (Total_Reads>=100 AND Historical_Read_MS>30 AND DeltaReads<10) OR (Total_Writes>=100 AND Historical_Write_MS>30 AND DeltaWrites<10) THEN 'REVIEW'
+         WHEN DeltaReads<10 AND DeltaWrites<10 THEN 'INFO' ELSE 'OK' END AS Status FROM M
+)
+INSERT #RS34Findings SELECT 18,Status,CONCAT(Database_Name,'/',Logical_File),CONCAT('Type=',File_Type,'; current read ms=',Current_Read_MS,'; current write ms=',Current_Write_MS,'; interval reads=',CASE WHEN ValidSample=1 THEN DeltaReads END,'; interval writes=',CASE WHEN ValidSample=1 THEN DeltaWrites END,'; historical read ms=',Historical_Read_MS,'; historical write ms=',Historical_Write_MS,'; valid sample=',ValidSample,'; approx seconds=',DATEDIFF(second,@RSIOStart,SYSUTCDATETIME()),'; min 10 operations per direction for current warning') FROM I;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=18) INSERT #RS34Findings VALUES (18,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH

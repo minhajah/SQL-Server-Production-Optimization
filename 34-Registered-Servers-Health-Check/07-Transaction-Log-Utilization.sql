@@ -19,6 +19,24 @@ SET NOCOUNT ON;
 -- SECTION 1: Transaction Log Utilization
 ------------------------------------------------------------
 
--- DBCC SQLPERF is a read-only diagnostic; no temporary storage is needed.
--- SSMS adds the server name to each result. Log reuse waits: script 03.
-DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS;
+DECLARE @RS34Log TABLE (DatabaseName nvarchar(128), LogSizeMB float, UsedPct float, LogStatus int);
+INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
+;WITH L AS (
+    SELECT l.*, d.log_reuse_wait_desc,
+        g.GrowableFiles, g.MinVolumeFreeMB,
+        CASE WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
+             WHEN l.UsedPct >= 90 THEN 'WARNING' ELSE 'INFO' END AS Status
+    FROM @RS34Log l LEFT JOIN sys.databases d ON d.name=l.DatabaseName
+    OUTER APPLY (
+        SELECT SUM(CASE WHEN f.growth>0 AND (f.max_size=-1 OR f.max_size>f.size)
+                         AND v.available_bytes >= x.NextGrowthBytes
+                         AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
+                        THEN 1 ELSE 0 END) AS GrowableFiles,
+               MIN(v.available_bytes/1048576.0) AS MinVolumeFreeMB
+        FROM sys.master_files f
+        OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v
+        CROSS APPLY (SELECT CASE WHEN f.is_percent_growth=1 THEN CEILING(CONVERT(decimal(28,4),f.size)*f.growth/100.0/8)*65536 ELSE CONVERT(bigint,f.growth)*8192 END AS NextGrowthBytes) x
+        WHERE f.database_id=d.database_id AND f.type=1 AND f.state=0
+    ) g
+)
+SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS Server_Name, SYSUTCDATETIME() AS Capture_Time_UTC, DatabaseName AS Database_Name, LogSizeMB, UsedPct, CAST(LogSizeMB*(100-UsedPct)/100 AS decimal(19,2)) AS FreeLogMB, log_reuse_wait_desc, GrowableFiles, MinVolumeFreeMB, Status FROM L ORDER BY UsedPct DESC;

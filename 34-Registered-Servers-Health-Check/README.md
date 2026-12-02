@@ -67,3 +67,12 @@ Part of the SQL Server Production Optimization Framework.
 - The daily scripts retain the original 13-check coverage and example thresholds. AG backups always require cross-replica/PPDM reconciliation.
 - CPU ring-buffer values are best-effort and not a supported performance SLA.
 - Do not run all groups until standalone and AG UAT validation succeeds.
+
+## Revision 3 – production pilot feedback
+
+- 07 uses DBCC LOGSPACE with a session-local table variable to join reuse and growth metadata. >=95% with non-NOTHING reuse wait or no estimated growth capacity is CRITICAL; >=90% is WARNING. Growth capacity is an estimate, not a guarantee; volume space can change and file caps apply.
+- 08 and 24–26 use the same configurable backup thresholds: full 8 days, log 120 minutes, differential 26 hours (disabled by default). Local history is not authoritative by default; missing/stale local history is REVIEW, never a confirmed PPDM failure. Set @RSLocalHistoryAuthoritative=1 only after validating that local history is authoritative for standalone databases. AG always requires reconciliation. Backup timestamps are server-local. Local history is not proof of restoreability or backup chain integrity.
+- 12 uses the CDC capture job ID from msdb.dbo.cdc_jobs and SQL Agent program name; only unblocked, nonblocking WAITFOR with zero open transactions is INFO. Other sessions remain visible. Requires visibility of CDC job metadata; if identity does not match, retain REVIEW.
+- 18 and 24–26 take two file DMV snapshots 30 seconds apart using a session-local table variable. Current warning: >30 ms with >=10 operations in that direction. High historical latency with insufficient current activity remains REVIEW. Invalid samples remain REVIEW. Short samples are not evidence of sustained latency; repeat under workload. Snapshot file churn can limit coverage. No workload is generated.
+- 24–26 retain the original 13 checks and output schemas. Run one report at a time; each now includes a 30-second WAITFOR. Do not run all three routinely.
+- Revision 3 is statically reviewed, not SQL Server runtime validated. The prior pilot results do not validate the new code.
