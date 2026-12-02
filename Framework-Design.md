@@ -109,3 +109,8 @@ A module is complete for its stated validation scope when: purpose and ownership
 4. Record pilot results and any necessary contract revisions before developing module 03. No production deployment without approval.
 
 Changes to stable IDs, result schemas, severity rules, frequency or deployment require a documented rationale, version update and regression test. Maintain backwards compatibility where practical. This is the design baseline, not a claim that centralized monitoring is implemented or production-approved.
+
+
+## Optional Registered Servers extension
+
+[Module 34](34-Registered-Servers-Health-Check/) provides interim manual SSMS multi-server checks, without changing the original 01–33 roadmap or centralized collection contract. Coverage is partial and validation pending.

@@ -74,3 +74,8 @@ validated assessment implementations.
 Use bounded read-only queries, avoid application table scans for routine sizing, use counter deltas with reset detection where applicable, and do not deploy procedures, jobs or email infrastructure without separate approval. No fixed universal PLE or CPU threshold; use validated policies and trends. Do not collect full SQL text or credentials by default.
 
 This checklist supplements Framework-Design.md; it does not change the design baseline. Initial statuses are provisional based on the development session, not an independent execution audit. The reference article's published scope was reviewed; its downloadable procedure was not audited.
+
+
+## Optional Registered Servers extension
+
+[Module 34](34-Registered-Servers-Health-Check/) provides interim manual SSMS multi-server checks, without changing the original 01–33 roadmap or centralized collection contract. Coverage is partial and validation pending.
