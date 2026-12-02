@@ -10,3 +10,13 @@
 - [ ] Measure elapsed time, CPU, I/O and concurrent multi-server overhead.
 - [ ] Confirm summary and exception results agree for a stable test workload.
 - [ ] Production pilot approval before broad rollout.
+
+## Revision 2
+
+- [ ] Compile/run each script on SQL Server 2019 and 2022 using actual monitoring credentials.
+- [ ] Check merged results, unreachable hosts, empty rows and native errors.
+- [ ] Run 07 on standalone and AG replicas; validate log usage.
+- [ ] Run 15 individually; verify oversized log is skipped without reading it.
+- [ ] Verify 24–26 agree for stable workload and report all 13 check IDs.
+- [ ] Check CPU, duration, logical reads and tempdb impact on UAT and one approved production pilot.
+- [ ] Confirm PPDM backup SLA and AG replica coverage.

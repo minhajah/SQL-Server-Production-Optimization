@@ -41,14 +41,14 @@ Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, rig
 
 ## Production Safety
 
-- Read-only diagnostics, session-local temporary tables, no application table scans or remediation.
+- Read-only diagnostics, session-local temporary tables in 24–26 only; script 15 uses a table variable to guard log size, no application table scans or remediation.
 - Dedicated connections; lock timeout 5 seconds and low deadlock priority do not bound total query duration.
 - SQL Server 2019 VIEW SERVER STATE; SQL Server 2022 appropriate VIEW SERVER PERFORMANCE STATE / VIEW SERVER SECURITY STATE, msdb job visibility and error-log access as applicable. Verify permissions; do not grant sysadmin just for monitoring.
-- Deadlock ring buffer is limited retention. Error log reads only current log after a 50 MB size check (file can grow after check); severity text requires review. Run these separately, not as routine multi-server queries until tested.
+- Deadlock ring buffer is limited retention. Error log reads only current log after a 50 MB size check (file can grow after check); severity text requires review; script 15 searches the entire current log (not a 24-hour filter) and is for single-instance execution only. Run these separately, not as routine multi-server queries until tested.
 
 ## Collection Output
 
-Manual SSMS result contract: Server_Name, Capture_Time_UTC, Check_ID, Status, Item, Finding. Script 26 returns a separate single-row summary; 25 may return no rows when no flags exist. This is not the central collector or assessment contract; an adapter would be required for integration. INFO is observational, REVIEW is incomplete coverage/context, and ERROR is collection failure. No flags do not certify health.
+Individual checks now use typed, metric-specific columns. Enable SSMS Add server name to results, especially for 07 (native DBCC output) and 15 (native procedure output). Scripts 24–25 retain Server_Name, Capture_Time_UTC, Check_ID, Status, Item, Finding. Script 26 returns a separate single-row summary; 25 may return no rows when no flags exist. This is not the central collector or assessment contract; an adapter would be required for integration. INFO is observational, REVIEW is incomplete coverage/context, and ERROR is collection failure. No flags do not certify health.
 
 ## Limitations
 
@@ -56,6 +56,14 @@ Daily scripts cover 01–05, 07–12, 14 and 18 only. Other scripts are independ
 
 ## Validation Status
 
-Static packaging only. SQL compilation, runtime, overhead, permission checks and production approval remain pending. See [Validation Checklist](Validation-Checklist.md).
+Revision 2: direct diagnostic queries for 01–14 and 16–23, guarded log read for 15, corrected conversions in 24–26. Static source review and archive verification only. SQL compilation, runtime, overhead, permission checks and production approval remain pending. See [Validation Checklist](Validation-Checklist.md).
 
 Part of the SQL Server Production Optimization Framework.
+
+## Revision 2 notes
+
+- Individual queries do not use CREATE TABLE. 07 uses read-only DBCC SQLPERF(LOGSPACE); see 03 for log reuse waits. 15 uses a table variable (tempdb-backed) for log inventory. 24–26 retain temporary staging for per-check failure isolation.
+- Run in a dedicated monitoring connection; individual queries report native errors. Empty result sets are not proof of health.
+- The daily scripts retain the original 13-check coverage and example thresholds. AG backups always require cross-replica/PPDM reconciliation.
+- CPU ring-buffer values are best-effort and not a supported performance SLA.
+- Do not run all groups until standalone and AG UAT validation succeeds.
