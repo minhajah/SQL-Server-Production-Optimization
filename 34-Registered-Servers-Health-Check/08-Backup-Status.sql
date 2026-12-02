@@ -27,11 +27,16 @@ DECLARE @RSBackupNow datetime=GETDATE(); -- msdb backup dates are server-local
     SELECT d.name AS Database_Name,d.recovery_model_desc,d.state_desc,d.group_database_id,
            b.Full_Date,b.Diff_Date,b.Log_Date
     FROM sys.databases d
-    OUTER APPLY (SELECT MAX(CASE WHEN type='D' THEN backup_finish_date END) AS Full_Date,
-                        MAX(CASE WHEN type='I' THEN backup_finish_date END) AS Diff_Date,
-                        MAX(CASE WHEN type='L' THEN backup_finish_date END) AS Log_Date
-                 FROM msdb.dbo.backupset b WHERE b.database_name=d.name
-                 AND b.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) b
+    OUTER APPLY (SELECT
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='D'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Full_Date,
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='I'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Diff_Date,
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='L'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Log_Date) b
     WHERE d.database_id<>2 AND d.source_database_id IS NULL
 ), R AS (
     SELECT *, CASE WHEN state_desc<>'ONLINE' THEN 'Database not online'

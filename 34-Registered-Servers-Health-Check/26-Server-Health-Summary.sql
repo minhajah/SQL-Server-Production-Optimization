@@ -117,7 +117,11 @@ INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
                          AND v.available_bytes >= x.NextGrowthBytes
                          AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
                         THEN 1 ELSE 0 END) AS GrowableFiles,
-               MIN(v.available_bytes/1048576.0) AS MinVolumeFreeMB
+               (SELECT MIN(v2.available_bytes/1048576.0)
+                FROM sys.master_files f2
+                CROSS APPLY sys.dm_os_volume_stats(f2.database_id,f2.file_id) v2
+                WHERE f2.database_id=d.database_id AND f2.type=1 AND f2.state=0
+                  AND v2.available_bytes IS NOT NULL) AS MinVolumeFreeMB
         FROM sys.master_files f
         OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v
         CROSS APPLY (SELECT CASE WHEN f.is_percent_growth=1 THEN CEILING(CONVERT(decimal(28,4),f.size)*f.growth/100.0/8)*65536 ELSE CONVERT(bigint,f.growth)*8192 END AS NextGrowthBytes) x
@@ -144,11 +148,16 @@ DECLARE @RSBackupNow datetime=GETDATE(); -- msdb backup dates are server-local
     SELECT d.name AS Database_Name,d.recovery_model_desc,d.state_desc,d.group_database_id,
            b.Full_Date,b.Diff_Date,b.Log_Date
     FROM sys.databases d
-    OUTER APPLY (SELECT MAX(CASE WHEN type='D' THEN backup_finish_date END) AS Full_Date,
-                        MAX(CASE WHEN type='I' THEN backup_finish_date END) AS Diff_Date,
-                        MAX(CASE WHEN type='L' THEN backup_finish_date END) AS Log_Date
-                 FROM msdb.dbo.backupset b WHERE b.database_name=d.name
-                 AND b.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) b
+    OUTER APPLY (SELECT
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='D'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Full_Date,
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='I'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Diff_Date,
+        (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
+         WHERE bs.database_name=d.name AND bs.type='L'
+           AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Log_Date) b
     WHERE d.database_id<>2 AND d.source_database_id IS NULL
 ), R AS (
     SELECT *, CASE WHEN state_desc<>'ONLINE' THEN 'Database not online'
@@ -242,17 +251,20 @@ BEGIN TRY
            r.blocking_session_id,r.total_elapsed_time,r.cpu_time,r.logical_reads,r.wait_type,r.wait_time,r.command,
            r.open_transaction_count,CONVERT(varchar(18),r.query_hash,1) AS Query_Hash,
            CASE WHEN EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id) THEN 1 ELSE 0 END AS Is_Blocker,
+           -- CDC candidate only; no dependency on optional CDC system tables.
            CASE WHEN r.command='WAITFOR' AND r.wait_type='WAITFOR'
-                 AND EXISTS (SELECT 1 FROM msdb.dbo.cdc_jobs j WHERE j.job_type='capture' AND j.database_id=r.database_id
-                     AND s.program_name LIKE 'SQLAgent - TSQL JobStep (Job '+CONVERT(varchar(34),CONVERT(binary(16),j.job_id),1)+' : Step %') THEN 1 ELSE 0 END AS CDC_Capture
+                 AND s.program_name LIKE N'SQLAgent - TSQL JobStep (Job %'
+                 AND EXISTS (SELECT 1 FROM sys.databases d
+                             WHERE d.database_id=r.database_id AND d.is_cdc_enabled=1)
+                THEN 1 ELSE 0 END AS CDC_Candidate
     FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
     WHERE s.is_user_process=1 AND r.session_id<>@@SPID
       AND (r.blocking_session_id<>0 OR r.total_elapsed_time>300000 OR EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id))
 ), C AS (
     SELECT *, CASE WHEN blocking_session_id<>0 OR Is_Blocker=1 THEN 'WARNING'
-          WHEN CDC_Capture=1 AND open_transaction_count=0 THEN 'INFO' ELSE 'REVIEW' END AS Status FROM Q
+          ELSE 'REVIEW' END AS Status FROM Q
 )
-INSERT #RS34Findings SELECT TOP (50) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; CDC capture match=',CDC_Capture,'; program=',program_name,'; query hash=',Query_Hash) FROM C ORDER BY CASE Status WHEN 'WARNING' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END,total_elapsed_time DESC;
+INSERT #RS34Findings SELECT TOP (50) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; Possible CDC capture (verify job)=',CDC_Candidate,'; program=',program_name,'; query hash=',Query_Hash) FROM C ORDER BY CASE Status WHEN 'WARNING' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END,total_elapsed_time DESC;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=12) INSERT #RS34Findings VALUES (12,CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 OR IS_SRVROLEMEMBER('sysadmin')=1 THEN 'OK' ELSE 'REVIEW' END,'Coverage','No matching active requests at sample time');
 END TRY
 BEGIN CATCH

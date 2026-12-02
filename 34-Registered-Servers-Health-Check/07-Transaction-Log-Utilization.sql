@@ -32,7 +32,11 @@ INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
                          AND v.available_bytes >= x.NextGrowthBytes
                          AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
                         THEN 1 ELSE 0 END) AS GrowableFiles,
-               MIN(v.available_bytes/1048576.0) AS MinVolumeFreeMB
+               (SELECT MIN(v2.available_bytes/1048576.0)
+                FROM sys.master_files f2
+                CROSS APPLY sys.dm_os_volume_stats(f2.database_id,f2.file_id) v2
+                WHERE f2.database_id=d.database_id AND f2.type=1 AND f2.state=0
+                  AND v2.available_bytes IS NOT NULL) AS MinVolumeFreeMB
         FROM sys.master_files f
         OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v
         CROSS APPLY (SELECT CASE WHEN f.is_percent_growth=1 THEN CEILING(CONVERT(decimal(28,4),f.size)*f.growth/100.0/8)*65536 ELSE CONVERT(bigint,f.growth)*8192 END AS NextGrowthBytes) x
