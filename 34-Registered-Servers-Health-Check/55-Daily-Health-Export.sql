@@ -1,4 +1,4 @@
-﻿/*
+/*
 ============================================================
 Project : SQL Server Production Optimization
 Module  : 34 - Registered Servers Health Check
@@ -7,6 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
+Revision : 1.1 - BOM removal and NULL aggregate handling
 ============================================================
 */
 
@@ -280,7 +281,7 @@ END CATCH;
 
 BEGIN TRY
     INSERT #RS34Findings
-    SELECT 14, 'INFO','tempdb',CONCAT('Data MB=',SUM(CONVERT(bigint,total_page_count))/128.0,'; unallocated MB=',SUM(CONVERT(bigint,unallocated_extent_page_count))/128.0,'; version store MB=',SUM(CONVERT(bigint,version_store_reserved_page_count))/128.0,'; internal MB=',SUM(CONVERT(bigint,internal_object_reserved_page_count))/128.0) FROM tempdb.sys.dm_db_file_space_usage;
+    SELECT 14, 'INFO','tempdb',CONCAT('Data MB=',(CASE WHEN SUM(CASE WHEN total_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,total_page_count),0)) END)/128.0,'; unallocated MB=',(CASE WHEN SUM(CASE WHEN unallocated_extent_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,unallocated_extent_page_count),0)) END)/128.0,'; version store MB=',(CASE WHEN SUM(CASE WHEN version_store_reserved_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,version_store_reserved_page_count),0)) END)/128.0,'; internal MB=',(CASE WHEN SUM(CASE WHEN internal_object_reserved_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,internal_object_reserved_page_count),0)) END)/128.0) FROM tempdb.sys.dm_db_file_space_usage;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=14) INSERT #RS34Findings VALUES (14,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
@@ -409,7 +410,7 @@ DECLARE @RSIndexDays int=8, @RSStatsDays int=8, @RSIntegrityDays int=8,
         OR (c.Category='Error log cycling' AND (s.command LIKE '%sp_cycle_errorlog%' OR s.command LIKE '%sp_cycle_agent_errorlog%'))))
 ), Coverage AS
 (
-    SELECT c.Category, c.MaxAgeDays, COUNT(j.job_id) AS CandidateCount,
+    SELECT c.Category, c.MaxAgeDays, SUM(CASE WHEN j.job_id IS NOT NULL THEN 1 ELSE 0 END) AS CandidateCount,
            SUM(CASE WHEN j.enabled=1 THEN 1 ELSE 0 END) AS EnabledCount,
            SUM(CASE WHEN j.enabled=1 AND j.HasEnabledSchedule=1 THEN 1 ELSE 0 END) AS ScheduledCount,
            SUM(CASE WHEN j.enabled=1 AND j.LastSuccess>=DATEADD(day,-c.MaxAgeDays,GETDATE()) THEN 1 ELSE 0 END) AS RecentCount,
