@@ -6,7 +6,7 @@ Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL
 
 ## Quick Start – Daily Monitoring Workflow
 
-**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all 38 scripts routinely.
+**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all 39 scripts routinely.
 
 | Step | Script / action | When to use |
 |---:|---|---|
@@ -29,12 +29,12 @@ Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL
 
 **NO FLAGGED FINDINGS:** No routine follow-up is required for the covered checks if all intended instances responded and coverage is verified. This is not a guarantee of overall health. Missing servers, missing categories and collection errors require investigation.
 
-**Example:** `14 | 0 | 0 | 26 | 1 | WARNING` means 14 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
+**Example:** `15 | 0 | 0 | 26 | 1 | WARNING` means 15 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
 
 
 ## Check ID Reference and DBA Troubleshooting
 
-Use this guide with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 14 categories. Multiple findings can belong to one category.
+Use this guide with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 15 categories. Multiple findings can belong to one category.
 
 ### Check ID troubleshooting matrix
 
@@ -55,6 +55,8 @@ Use this guide with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [
 | 18 | [I/O Latency](18-IO-Latency.sql) | WARNING: current read/write >30 ms with >=10 operations in that direction; REVIEW: invalid sample or high historical latency (>30 ms with >=100 historical operations) and insufficient current activity; INFO: low activity otherwise | Identify database, logical file, type and physical volume. Repeat 30-second samples under representative workload; correlate with PAGEIOLATCH, WRITELOG and OS/storage metrics. Escalate sustained latency with evidence, not historical averages alone. |
 | 27 | [OS Uptime Assessment](27-OS-Uptime-Assessment.sql) | OK: <35 days; INFO: 35–<45; WARNING: 45–<90; CRITICAL: >=90 | Verify Windows patch completion and actual pending reboot with Infrastructure; arrange approved rolling maintenance after checking AG synchronization and cluster quorum. Never restart automatically. |
 
+| 39 | [Maintenance Coverage Assessment](39-Maintenance-Coverage-Assessment.sql) | REVIEW: missing, disabled, unscheduled, stale or failed candidate jobs; missing/stale CHECKDB evidence | Verify job scope, actual schedules, Ola parameters, SSIS maintenance plans and external execution; run 20/21 and 08/38 as appropriate. Never create jobs or run CHECKDB automatically. |
+
 ### Advanced investigation – run only on the affected instance
 
 After the basic Check ID script, use these follow-ups if the cause remains unclear. Scripts 28–38 return multiple result sets and are **not new daily Check IDs**. Execute separately on the affected instance(s), not on a multi-server group. Verify permissions, capture timestamps and repeat samples where needed. Do not publish internal results.
@@ -71,6 +73,7 @@ After the basic Check ID script, use these follow-ups if the cause remains uncle
 | 07 | [35-Transaction-Log-Diagnostics.sql](35-Transaction-Log-Diagnostics.sql) | Identify truncation holdup, growth limits and active transactions. |
 | 12 | [36-Blocking-Root-Cause-Analysis.sql](36-Blocking-Root-Cause-Analysis.sql) | Trace blocker relationships and sleeping open transactions. |
 | 10 / 11 / 12 | [37-Query-Performance-Diagnostics.sql](37-Query-Performance-Diagnostics.sql) | Identify expensive statements; inspect one selected cached plan if necessary. |
+| 39 | [20-Maintenance-Job-Status.sql](20-Maintenance-Job-Status.sql) / [21-Integrity-Check-Status.sql](21-Integrity-Check-Status.sql) | Verify job details and integrity history. |
 | 08 / 09 | [38-Backup-Failure-Diagnostics.sql](38-Backup-Failure-Diagnostics.sql) | Check local backup evidence and failed jobs; confirm PPDM catalog and restore readiness. |
 
 ### Windows maintenance verification (manual, on demand)
@@ -158,7 +161,7 @@ Illustrative values only; not production inventory.
 
 ### Follow-up, tracking and verification
 
-1. Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql). Verify all intended instances connected and 14 categories returned per instance. A category can return ERROR or REVIEW, so the count is not a pass count.
+1. Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql). Verify all intended instances connected and 15 categories returned per instance. A category can return ERROR or REVIEW, so the count is not a pass count.
 2. Prioritize CRITICAL findings and collection ERRORs, then WARNING and REVIEW. Summary precedence is CRITICAL > ERROR > WARNING > REVIEW > NO FLAGGED FINDINGS. Counts refer to findings, not unique root causes.
 3. Run [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql) on affected instances/groups. Use Check_ID and Item to select the diagnostic script above.
 4. Run [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) only when full details are required. Each report independently collects data, including the 30-second I/O sample; results may differ between runs.
@@ -185,7 +188,7 @@ These scripts are available for follow-up, but their numbers are not returned as
 
 ## Execution Instructions
 
-Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, right-click group > New Query. Enable merged results. Start with one UAT instance. Compare connected server count against inventory; unreachable instances do not return rows. Run 26 for summary, 25 for exceptions and 24 for details as needed (each independently collects the same 14 daily checks; avoid running all three routinely).
+Register physical instances in SSMS (Ctrl+Alt+G), group by environment/site, right-click group > New Query. Enable merged results. Start with one UAT instance. Compare connected server count against inventory; unreachable instances do not return rows. Run 26 for summary, 25 for exceptions and 24 for details as needed (each independently collects the same 15 daily checks; avoid running all three routinely).
 
 ## Scripts
 
@@ -236,7 +239,7 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 
 ## Advanced diagnostics extension (Scripts 29–38)
 
-- Ten on-demand SQL scripts added; no changes to existing SQL files or the 14 daily checks.
+- Ten on-demand SQL scripts added; no changes to existing SQL files or the 15 daily checks.
 - Script 33 uses a 30-second interval and a session-local table variable. Other new scripts do not explicitly create tables.
 - SQL Server runtime validation, permissions and overhead verification remain pending. Script 37 ranks cached statements and may be moderately expensive on large plan caches; use only when needed.
 
@@ -247,7 +250,7 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 ## Revision 4 – OS uptime and monthly patching review
 
 - Script 01 adds estimated Windows boot time (UTC), Windows uptime and SQL uptime. Script 27 provides dedicated diagnosis; both use direct SELECT without temporary tables.
-- Scripts 24–26 now include Check ID 27; expect 14 distinct categories. Summary columns remain unchanged. INFO findings are visible in 24 or 27, not in the exception report or summary flag counts.
+- Scripts 24–26 now include Check ID 27; expect 15 distinct categories. Summary columns remain unchanged. INFO findings are visible in 24 or 27, not in the exception report or summary flag counts.
 - Default thresholds: INFO 35 days, WARNING 45 days, CRITICAL 90 days. Edit the three @RSUptime...Days variables consistently in 24–27 if policy changes. Thresholds are internal maintenance-review defaults, not vendor requirements or proof of service impact.
 - Windows uptime uses ms_ticks; estimated boot UTC uses current UTC minus elapsed ticks. SQL uptime uses the difference between ms_ticks and sqlserver_start_time_ms_ticks. Confirm actual pending reboot and patch compliance through the OS/Infrastructure team; the scripts do not read registry or restart anything.
 - Prior CDC and NULL aggregate fixes are retained. For two-node clusters, verify quorum and witness before any approved shutdown; validate secondary health and synchronization before planned failover.
@@ -259,7 +262,7 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 - 08 and 24–26 use the same configurable backup thresholds: full 8 days, log 120 minutes, differential 26 hours (disabled by default). Local history is not authoritative by default; missing/stale local history is REVIEW, never a confirmed PPDM failure. Set @RSLocalHistoryAuthoritative=1 only after validating that local history is authoritative for standalone databases. AG always requires reconciliation. Backup timestamps are server-local. Local history is not proof of restoreability or backup chain integrity.
 - 12 uses database CDC-enabled metadata and session evidence; no dependency on msdb.dbo.cdc_jobs. Potential CDC sessions remain REVIEW; blocking warnings are preserved.
 - 18 and 24–26 take two file DMV snapshots 30 seconds apart using a session-local table variable. Current warning: >30 ms with >=10 operations in that direction. High historical latency with insufficient current activity remains REVIEW. Invalid samples remain REVIEW. Short samples are not evidence of sustained latency; repeat under workload. Snapshot file churn can limit coverage. No workload is generated.
-- 24–26 retain the 14 checks and output schemas. Run one report at a time; each now includes a 30-second WAITFOR. Do not run all three routinely.
+- 24–26 retain the 15 checks and output schemas. Run one report at a time; each now includes a 30-second WAITFOR. Do not run all three routinely.
 - Revision 3 is statically reviewed, not SQL Server runtime validated. The prior pilot results do not validate the new code.
 
 ## Production Safety
@@ -271,7 +274,7 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 
 ## Limitations
 
-Daily scripts cover 01–05, 07–12, 14, 18 and 27 only. Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
+Daily scripts cover 01–05, 07–12, 14, 18, 27 and 39 only. Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
 
 ## Validation Status
 
@@ -290,3 +293,13 @@ This troubleshooting guide covers Revision 4. Thresholds are implementation defa
 - The daily scripts retain the original 13-check coverage (historical) and example thresholds. AG backups always require cross-replica/PPDM reconciliation.
 - CPU ring-buffer values are best-effort and not a supported performance SLA.
 - Do not run all groups until standalone and AG UAT validation succeeds.
+
+## Maintenance coverage extension (Check ID 39)
+
+Run 26 → 25 → 39 on affected servers. The summary now returns 15 categories. Script 39 reports index/statistics/integrity/history cleanup/error-log cycling candidate counts, enabled schedules, recent successful job outcomes and per-database last good CHECKDB evidence. Example age limits are 8 days for index/statistics/integrity and 35 days for cleanup/log cycling; adjust to approved policy in all four scripts.
+
+Job-step matching is heuristic: custom wrappers, SSIS maintenance plans, external schedules, Ola parameters, AG role gating, job history retention and permissions can hide or misrepresent actual coverage. INFO is evidence only, not proof of coverage. REVIEW requires verification, not automatic job creation. An enabled schedule is not proof of a recurring valid schedule or successful execution. Index/statistics maintenance requirements depend on workload and policy; automatic statistics updates may suffice. CHECKDB evidence on AG databases reflects the primary; verify offloaded secondary checks separately. Backup coverage remains Check ID 08 / Script 38; PPDM catalog verification is required. SQL Agent service status is Check ID 02. SQL Server runtime validation pending.
+
+| Script | Purpose | Frequency |
+|---|---|---|
+| [39-Maintenance-Coverage-Assessment.sql](39-Maintenance-Coverage-Assessment.sql) | Maintenance coverage evidence | On demand (Check ID 39) |

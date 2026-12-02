@@ -68,3 +68,14 @@
 - [ ] Verify 37 with a NULL plan handle and one selected handle; sanitize sensitive query text.
 - [ ] Verify Windows patch and quorum evidence independently with Infra.
 - [ ] Confirm all 14 daily categories remain unchanged; no daily SQL scripts replaced.
+
+## Check ID 39 validation (pending)
+
+- [ ] No maintenance jobs: category REVIEW, not empty output.
+- [ ] Disabled or unscheduled candidate job: REVIEW.
+- [ ] Recent successful candidate: INFO (not confirmed coverage).
+- [ ] Missing or stale CHECKDB property: REVIEW.
+- [ ] External maintenance/AG offload: verify manually.
+- [ ] Restricted monitoring login: REVIEW or ERROR, never assumed healthy.
+- [ ] Scripts 24–26 return 15 distinct categories with unchanged output schema.
+- [ ] Confirm no maintenance commands execute and compare runtime overhead in UAT.
