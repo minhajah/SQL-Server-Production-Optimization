@@ -1,12 +1,30 @@
 # Module 34 – Registered Servers Health Check
 
+
+## Current security and worker-pressure update
+
+Daily IDs 67 and 70 are added to 24–26 and 55. Existing 105 SQL columns, 106 with SSMS prefix, and column order remain unchanged. New findings use Item/Finding; dedicated typed fields are not added. Update Excel Check ID Reference and any hardcoded coverage counts or ID filters to 22 before switching Script 55; validate formulas in Office 2016.
+
+| ID | Diagnostic | Frequency / action |
+|---|---|---|
+| 67 | [TDE status](67-TDE-Status-Assessment.sql) | Daily via 55; REVIEW unencrypted, transitional or unknown; compare approved exceptions. |
+| 68 | [Orphaned users](68-Orphaned-Users-Assessment.sql) | Weekly and after restore/failover; SQL instance-mapped users only; verify SID metadata and AG replicas. |
+| 69 | [TDE certificate](69-TDE-Certificate-Assessment.sql) | Weekly on each replica; check expiry, private-key evidence and recoverability; no automatic rotation. |
+| 70 | [Worker thread pressure](70-Worker-Thread-Pressure.sql) | Daily via 55; WARNING current THREADPOOL waits or queued worker tasks; repeat and investigate blockers, workload and parallelism. |
+
+No persistent objects or remediation. Missing/hidden databases and principals require coverage reconciliation. TDE expiry alone does not stop existing encryption; local export evidence is not proof of restoreability. Worker counts from visible schedulers are not total worker utilization. Daily snapshots do not capture all transient waits.
+
+References: [Microsoft TDE](https://learn.microsoft.com/en-us/sql/relational-databases/security/encryption/transparent-data-encryption), [orphaned users](https://learn.microsoft.com/en-us/sql/sql-server/failover-clusters/troubleshoot-orphaned-users-sql-server), [scheduler DMV](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-os-schedulers-transact-sql), [certificate metadata](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-certificates-transact-sql). Original SQL; no external code imported.
+
+Remaining: bounded recent SQL errors, reliable daily deadlock evidence, TempDB thresholds, restart comparison, sleeping blocker coverage and centralized monitoring integration.
+
 ## Overview
 
 Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL Server 2019/2022 on Windows; standalone and Always On validation pending. Routine SQL collection is designed without persistent objects or configuration changes; some diagnostics use session-local staging. Script 65 is an active trace exception. Use dedicated monitoring connections.
 
 ## Daily Excel workflow and Always On triage (AG revision)
 
-Run [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql) once across the accessible registered group, export CSV with headers, and import into DBA Priorities. The 105 SQL columns (106 including the SSMS server-name column), 20 Check IDs and `55-v2.0` schema identifier are unchanged. Check ID 04 appends diagnostic evidence to Finding without shifting any columns. Verify expected server coverage first. Use the Always On Analysis worksheet to group observations by AG, target replica and issue. It does not replace the raw database-level evidence. Multiple observations may describe the same database. Never treat a historical error or one snapshot as proof of an ongoing network incident.
+Run [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql) once across the accessible registered group, export CSV with headers, and import into DBA Priorities. The 105 SQL columns (106 including the SSMS server-name column), 22 Check IDs (67 and 70 added) and unchanged `55-v2.0` column schema identifier. Check ID 04 appends diagnostic evidence to Finding without shifting any columns. Verify expected server coverage first. Use the Always On Analysis worksheet to group observations by AG, target replica and issue. It does not replace the raw database-level evidence. Multiple observations may describe the same database. Never treat a historical error or one snapshot as proof of an ongoing network incident.
 
 | Evidence | Next investigation |
 |---|---|
@@ -22,7 +40,7 @@ Healthy asynchronous SYNCHRONIZING is normal. Real NOT SYNCHRONIZING, suspension
 
 ## Quick Start – Daily Monitoring Workflow
 
-**Active alerts → Script 55 → Excel import and coverage → DBA Priorities → targeted diagnostics → approved action → verification.** Script 55 is the default daily entry point. Do not run all 66 scripts routinely. An active incident takes precedence over the daily collection.
+**Active alerts → Script 55 → Excel import and coverage → DBA Priorities → targeted diagnostics → approved action → verification.** Script 55 is the default daily entry point. Do not run all 70 scripts routinely. An active incident takes precedence over the daily collection.
 
 | Step | Script / action | When to use |
 |---:|---|---|
@@ -41,7 +59,7 @@ Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql), then [25-Daily
 
 | Column | Meaning |
 |---|---|
-| Checks_Returned | Distinct monitoring categories returned; expected 20, not 20 passed checks. |
+| Checks_Returned | Distinct monitoring categories returned; expected 22, not 22 passed checks. |
 | Errors | Number of collection error findings. |
 | Critical_Findings | Number of critical findings. |
 | Warnings | Number of warning findings. |
@@ -50,7 +68,7 @@ Run [26-Server-Health-Summary.sql](26-Server-Health-Summary.sql), then [25-Daily
 
 **NO FLAGGED FINDINGS:** No routine follow-up is required for the covered checks if all intended instances responded and coverage is verified. This is not a guarantee of overall health. Missing servers, missing categories and collection errors require investigation.
 
-**Example:** `20 | 0 | 0 | 26 | 1 | WARNING` means 20 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
+**Example:** `22 | 0 | 0 | 26 | 1 | WARNING` means 22 categories returned, zero collection errors, zero critical findings, 26 warnings and one review finding. Run Script 25; if it returns Check_ID 07, 08, 12 and 18, run only the corresponding four diagnostic scripts from the table below. Counts are findings, not necessarily unique issues.
 
 
 ## Master Excel workbook (Office Professional Plus 2016)
@@ -98,13 +116,13 @@ V6 formula fixes were supplied, but actual Office 2016 recalculation and the rep
 | On demand | Root-cause SQL and network diagnostics; packet capture only with approval. |
 | Continuous | Existing SQL Agent alerts where configured; a daily snapshot cannot detect every transient incident. |
 
-The following are **proposed enhancements**, not confirmed additions to Script 55: bounded recent critical SQL errors, HADR endpoint/connection history and failover readiness, quorum/witness checks, replication lag/RPO/RTO evidence, deadlock and worker pressure, service-restart detection, and a lightweight separate network/listener assessment. Pending reboot, DNS/PTR, certificate expiry, patch compliance, SPN and TDE reviews should be assessed against policy. Reuse existing diagnostics where possible; update the export dictionary and Excel formulas only if the export contract changes. No new daily Check IDs are claimed here.
+The following are **proposed enhancements**, not confirmed additions to Script 55: bounded recent critical SQL errors, HADR endpoint/connection history and failover readiness, quorum/witness checks, replication lag/RPO/RTO evidence, deadlock history, service-restart detection, and a lightweight separate network/listener assessment. Pending reboot, DNS/PTR, certificate expiry, patch compliance, SPN and TDE reviews should be assessed against policy. Reuse existing diagnostics where possible; update the export dictionary and Excel formulas only if the export contract changes. Other proposed additions are not implemented in this update.
 
 Proposed Script 28 enhancement: complete endpoint inventory including Service Broker. Proposed Script 66 enhancement: explicit 35204 and stopped/disabled endpoint messages. These changes were discussed but are not present in the supplied AG patch and are not represented as implemented.
 
 ## Check ID Reference and DBA Troubleshooting
 
-Use this guide primarily with [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql), or with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 20 categories. Multiple findings can belong to one category.
+Use this guide primarily with [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql), or with [24-Daily-Health-Check.sql](24-Daily-Health-Check.sql) and [25-Daily-Exception-Report.sql](25-Daily-Exception-Report.sql). `Check_ID` identifies the monitoring category, not a native SQL Server error number. `Item` identifies the affected database, file, session or component; `Finding` provides the evidence. The consolidated reports cover 22 categories. Multiple findings can belong to one category.
 
 ### Check ID troubleshooting matrix
 
@@ -235,7 +253,7 @@ Illustrative values only; not production inventory.
 
 ### Follow-up, tracking and verification
 
-1. Confirm every expected instance responded and all 20 distinct daily Check IDs returned. Collection errors or missing checks are not passed checks.
+1. Confirm every expected instance responded and all 22 distinct daily Check IDs returned. Collection errors or missing checks are not passed checks.
 2. Review DBA Priorities and Daily Changes. Prioritize critical findings and collection failures, then warnings and review items. A missing issue is not resolved unless collection coverage is confirmed.
 3. Use Always On Analysis for replica-level grouping; retain original database observations. Use the individual diagnostic matrix to select the next script.
 4. Use 24–26 only when additional SQL-only reports are needed; each collects independently, including its own I/O sample.
@@ -264,7 +282,7 @@ These scripts are available for follow-up, but their numbers are not returned as
 
 Register physical SQL instances in SSMS (Ctrl+Alt+G). Group by environment/site and access; retain production subgroups Normal Server, Critical Servers, Very Critical Servers and Standalone if useful. Standalone describes architecture, not business criticality. Keep inaccessible DR in a separately accessible group; verify DR coverage separately. Right-click the parent group > New Query, enable merged results and Add server name to results. Test with a UAT instance first. Run Script 55 once per accessible group, export CSV with headers and verify the expected instance list. Do not run multi-result diagnostics across a large registered group.
 
-## Scripts – complete index (01–66)
+## Scripts – complete index (01–70)
 
 Daily Check ID rows are collected through Script 55; their individual scripts are for focused follow-up. 24–26 are optional alternative reports. PowerShell scripts execute on authorized Windows hosts, not through SQL Server. Script 65 is approval-only and writes trace files.
 
@@ -378,11 +396,11 @@ Individual checks now use typed, metric-specific columns. Enable SSMS Add server
 
 ## Limitations
 
-Current consolidated daily coverage is 01–05, 07–12, 14, 18, 27, 39–42, 48 and 53 (20 Check IDs). Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
+Current consolidated daily coverage is 01–05, 07–12, 14, 18, 27, 39–42, 48, 53, 67 and 70 (22 Check IDs). Other scripts are independent. Backup history is local msdb only; reconcile PPDM and other AG replicas; initial 8-day full/2-hour log thresholds are examples, not policy. CPU ring-buffer estimates and scheduler snapshots are not sustained averages. I/O reports include both current interval measurements and cumulative history; plan-cache totals are cumulative. Disk scope is SQL file volumes. Job history is visibility/retention dependent. Data allocation is not internal free space. Historical growth, recent query deltas, full 24-hour deadlock/error history, HTML and central integration remain pending.
 
 ## Validation Status
 
-Current documentation is reconciled against the supplied repository archive and AG update patch, not a live GitHub deployment. All 66 script links use the intended post-patch filenames; remove obsolete duplicate 55/history and extensionless files only after applying the patch. SQL runtime, permissions, performance and actual Excel 2016 recalculation remain unverified. Script 66 defaults to seven days, current log plus two archives, skipping logs larger than 256 MB; historical matches are not proof of a current fault and skipped logs limit coverage.
+Current documentation is reconciled against the supplied repository archive and AG update patch, not a live GitHub deployment. All 70 script links use the intended post-patch filenames; remove obsolete duplicate 55/history and extensionless files only after applying the patch. SQL runtime, permissions, performance and actual Excel 2016 recalculation remain unverified. Script 66 defaults to seven days, current log plus two archives, skipping logs larger than 256 MB; historical matches are not proof of a current fault and skipped logs limit coverage.
 
 Historical Revision 2: direct diagnostic queries for 01–14 and 16–23, guarded log read for 15, corrected conversions in 24–26. Static source review and archive verification only. SQL compilation, runtime, overhead, permission checks and production approval remain pending. See [Validation Checklist](Validation-Checklist.md).
 
@@ -390,7 +408,7 @@ Part of the SQL Server Production Optimization Framework.
 
 ## Production validation reminder
 
-This guide covers the Script 55 AG revision and diagnostic index through 66; historical revisions below describe earlier coverage, not the current daily scope. Thresholds are implementation defaults, not universal SLAs. Validate against the organization's backup and capacity policies. SQL runtime validation and production approval remain required; do not execute remediation commands across Registered Servers groups.
+This guide covers the Script 55 AG revision and diagnostic index through 70; historical revisions below describe earlier coverage, not the current daily scope. Thresholds are implementation defaults, not universal SLAs. Validate against the organization's backup and capacity policies. SQL runtime validation and production approval remain required; do not execute remediation commands across Registered Servers groups.
 
 ## Revision 2 notes (historical; superseded where Revision 3 differs)
 

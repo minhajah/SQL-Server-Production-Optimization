@@ -83,7 +83,7 @@
 ## Release extension validation (pending)
 
 - [ ] Scripts 27 and 28 restored; verify endpoint and uptime results.
-- [ ] Confirm all 20 distinct daily Check IDs in 24–26, including 40, 41, 42, 48, 53.
+- [ ] Confirm all 22 distinct daily Check IDs in 24–26, including 40, 41, 42, 48, 53.
 - [ ] Validate metadata permissions, error log enumeration, Query Store off/read-only/error and inaccessible databases.
 - [ ] Verify suspect page history, file growth restrictions and long-running Agent jobs without changing production configuration.
 - [ ] Test each new diagnostic in UAT; use approved database parameters in 46/47.
@@ -95,6 +95,15 @@
 - [ ] Standalone, sync healthy, async healthy, resolving and suspended replicas.
 - [ ] Disconnected replica with and without visible database states; compare both nodes.
 - [ ] Zero/NULL send and redo rates; no divide-by-zero.
-- [ ] Script 55 retains 105 SQL output columns, 20 categories; verify actual CSV header order.
+- [ ] Script 55 retains 105 SQL output columns, 22 categories; verify actual CSV header order.
 - [ ] No AG findings suppressed; Excel grouping is investigative, not proof of common cause.
 - [ ] Validate on UAT and an approved production pilot.
+
+## Security / worker extension
+
+- [ ] UAT: 67 encrypted, unencrypted, transitional and inaccessible databases; compare approved policy and replica coverage.
+- [ ] UAT: 68 mapped, orphaned, contained, unavailable DB and restricted metadata cases.
+- [ ] UAT: 69 certificate, non-certificate protector, expiry, missing export evidence and replica access.
+- [ ] UAT: 70 normal and observed worker pressure; no artificial production workload.
+- [ ] Compare headers with prior 55; verify 22 distinct categories and Excel mappings/formulas in Office 2016.
+- [ ] Verify permissions, overhead and no persistent objects before production use.

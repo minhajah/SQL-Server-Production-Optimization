@@ -585,6 +585,43 @@ BEGIN CATCH
  INSERT #RS34Findings VALUES (53,'ERROR','Check failed',ERROR_MESSAGE());
 END CATCH;
 
+
+-- Daily extension: TDE and worker pressure (no new export columns)
+BEGIN TRY
+ INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+ SELECT 67, CASE WHEN d.state<>0 OR d.source_database_id IS NOT NULL THEN 'REVIEW'
+ WHEN k.encryption_state=3 AND d.is_encrypted=1 THEN 'OK'
+ ELSE 'REVIEW' END,
+ d.name,
+ CONCAT(N'Database state=',d.state_desc,N'; TDE flag=',d.is_encrypted,
+ N'; encryption state=',CASE k.encryption_state WHEN 0 THEN 'NO KEY' WHEN 1 THEN 'UNENCRYPTED' WHEN 2 THEN 'ENCRYPTING' WHEN 3 THEN 'ENCRYPTED' WHEN 4 THEN 'KEY CHANGE' WHEN 5 THEN 'DECRYPTING' WHEN 6 THEN 'PROTECTION CHANGE' ELSE CASE WHEN d.is_encrypted=0 AND d.state=0 THEN 'NO VISIBLE KEY' ELSE 'UNKNOWN' END END,
+ N'; progress percent=',COALESCE(CONVERT(varchar(30),k.percent_complete),'N/A'),
+ N'; algorithm=',COALESCE(k.key_algorithm,'N/A'),N'; key bits=',COALESCE(CONVERT(varchar(12),k.key_length),'N/A'),
+ N'; verify approved TDE policy and replica evidence')
+FROM sys.databases d LEFT JOIN sys.dm_database_encryption_keys k ON k.database_id=d.database_id
+WHERE d.database_id>4;
+ IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=67) INSERT #RS34Findings VALUES (67,'REVIEW','Coverage','No rows returned; verify permissions and applicability');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (67,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+BEGIN TRY
+ INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+ SELECT 70, CASE WHEN s.Schedulers=0 OR i.max_workers_count IS NULL THEN 'REVIEW'
+ WHEN w.WaitingTasks>0 OR s.PendingTasks>0 THEN 'WARNING' ELSE 'INFO' END,
+ N'Instance', CONCAT(N'Visible schedulers=',s.Schedulers,N'; current visible workers=',COALESCE(s.Workers,0),
+ N'; max workers=',i.max_workers_count,N'; pending worker tasks=',COALESCE(s.PendingTasks,0),
+ N'; current THREADPOOL waits=',w.WaitingTasks,N'; snapshot only; repeat under workload')
+FROM sys.dm_os_sys_info i
+CROSS JOIN (SELECT COUNT_BIG(*) Schedulers,SUM(CONVERT(bigint,current_workers_count)) Workers,
+ SUM(CONVERT(bigint,work_queue_count)) PendingTasks FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE') s
+CROSS JOIN (SELECT COUNT_BIG(*) WaitingTasks FROM sys.dm_os_waiting_tasks WHERE wait_type='THREADPOOL') w;
+ IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=70) INSERT #RS34Findings VALUES (70,'REVIEW','Coverage','No rows returned; verify permissions and applicability');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (70,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+
 ------------------------------------------------------------
 -- SECTION 22: Final Result
 ------------------------------------------------------------

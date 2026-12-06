@@ -98,3 +98,7 @@ The extra fields are parsed from the existing controlled finding text at export 
 
 ## AG evidence revision (schema unchanged)
 Check ID 04 retains its original first six Finding tokens and appends `issue`, `connected`, `suspended`, `suspend reason`, `health`, `DB state`, `send KB/s`, `redo KB/s`, `send ETA sec`, `redo ETA sec`, `last error`, `last error local time`. These are text tokens, not additional CSV columns. Missing values are blank/UNKNOWN. A replica-only observation uses `<replica>` as database placeholder. See README for interpretation.
+
+## Security and worker extension
+
+IDs 67 and 70 use existing Item/Finding columns. 105 SQL columns and 55-v2.0 remain unchanged. Expected distinct daily IDs: 22. Update Excel reference mapping and any hardcoded count/filter; 68/69 are separate diagnostics.
