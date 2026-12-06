@@ -22,11 +22,11 @@ Healthy asynchronous SYNCHRONIZING is normal. Real NOT SYNCHRONIZING, suspension
 
 ## Quick Start – Daily Monitoring Workflow
 
-**OEM/active alerts → Script 55 → Excel import and coverage → DBA Priorities → targeted diagnostics → approved action → verification.** Script 55 is the default daily entry point. Do not run all 66 scripts routinely. An active incident takes precedence over the daily collection.
+**Active alerts → Script 55 → Excel import and coverage → DBA Priorities → targeted diagnostics → approved action → verification.** Script 55 is the default daily entry point. Do not run all 66 scripts routinely. An active incident takes precedence over the daily collection.
 
 | Step | Script / action | When to use |
 |---:|---|---|
-| 1 | OEM or existing monitoring alerts | Review active alerts; investigate urgent incidents immediately. |
+| 1 | Existing monitoring alerts | Review active alerts; investigate urgent incidents immediately. |
 | 2 | [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql) | Once across each accessible production registered-server group. Save merged CSV with headers and server-name column. |
 | 3 | Master DBA Priorities workbook | Preserve yesterday's snapshot, import today's export once, validate mappings, helper formulas and coverage. |
 | 4 | DBA Priorities / Daily Changes / Always On Analysis | Prioritize critical and collection-error findings, then warnings and reviews. Group duplicate AG observations without suppressing individual evidence. |
@@ -92,11 +92,11 @@ V6 formula fixes were supplied, but actual Office 2016 recalculation and the rep
 
 | Frequency | Scope |
 |---|---|
-| Daily | OEM/alert review, Script 55, coverage, DBA Priorities, Daily Changes and AG analysis where applicable. |
+| Daily | Alert review, Script 55, coverage, DBA Priorities, Daily Changes and AG analysis where applicable. |
 | Daily targeted, critical AGs | Script 58 from actual replica hosts; listener connectivity and endpoint health where access and policy permit. This is a separate manual check, not part of the current CSV. |
 | Weekly / policy-based | Maintenance, quorum/readiness, security/TDE, patch and reboot evidence, DNS/PTR, capacity and backup recovery readiness. Use relevant existing diagnostics; verify with Infra and backup tools. |
 | On demand | Root-cause SQL and network diagnostics; packet capture only with approval. |
-| Continuous | Existing OEM/SQL Agent alerts where configured; a daily snapshot cannot detect every transient incident. |
+| Continuous | Existing SQL Agent alerts where configured; a daily snapshot cannot detect every transient incident. |
 
 The following are **proposed enhancements**, not confirmed additions to Script 55: bounded recent critical SQL errors, HADR endpoint/connection history and failover readiness, quorum/witness checks, replication lag/RPO/RTO evidence, deadlock and worker pressure, service-restart detection, and a lightweight separate network/listener assessment. Pending reboot, DNS/PTR, certificate expiry, patch compliance, SPN and TDE reviews should be assessed against policy. Reuse existing diagnostics where possible; update the export dictionary and Excel formulas only if the export contract changes. No new daily Check IDs are claimed here.
 
