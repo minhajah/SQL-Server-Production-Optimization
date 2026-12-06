@@ -94,3 +94,7 @@ The extra fields are parsed from the existing controlled finding text at export 
 - File paths and detailed execution plans are not included in this export; use individual diagnostics.
 - Static file comparison and equivalent parsing against book3.csv were performed; SQL Server runtime execution is not verified. Test on UAT before production.
 - Preserve the raw Finding column and all original headers. Export with headers enabled.
+
+
+## AG evidence revision (schema unchanged)
+Check ID 04 retains its original first six Finding tokens and appends `issue`, `connected`, `suspended`, `suspend reason`, `health`, `DB state`, `send KB/s`, `redo KB/s`, `send ETA sec`, `redo ETA sec`, `last error`, `last error local time`. These are text tokens, not additional CSV columns. Missing values are blank/UNKNOWN. A replica-only observation uses `<replica>` as database placeholder. See README for interpretation.

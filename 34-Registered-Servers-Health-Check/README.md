@@ -4,9 +4,25 @@
 
 Optional manual SSMS monitoring extension to the original 33-module roadmap. SQL Server 2019/2022 on Windows; standalone and Always On validation pending. No persistent objects or configuration changes. Use dedicated monitoring connections.
 
+## Daily Excel workflow and Always On triage (AG revision)
+
+Run [55-Daily-Health-Export.sql](55-Daily-Health-Export.sql) once across the accessible registered group, export CSV with headers, and import into DBA Priorities. The 105 SQL columns (106 including the SSMS server-name column), 20 Check IDs and `55-v2.0` schema identifier are unchanged. Check ID 04 appends diagnostic evidence to Finding without shifting any columns. Verify expected server coverage first. Use the Always On Analysis worksheet to group observations by AG, target replica and issue. It does not replace the raw database-level evidence. Multiple observations may describe the same database. Never treat a historical error or one snapshot as proof of an ongoing network incident.
+
+| Evidence | Next investigation |
+|---|---|
+| Replica disconnected / not synchronizing | [04](04-Always-On-Health.sql), [28](28-Always-On-Endpoint-Diagnostics.sql), [66](66-AG-Connection-Error-History.sql); test both directions with [58](58-AG-Endpoint-Connectivity.ps1) |
+| Suspended / database state | [30](30-AG-Synchronization-Diagnostics.sql), [15](15-Critical-SQL-Server-Errors.sql); verify cause before approved resume |
+| Send queue | [30](30-AG-Synchronization-Diagnostics.sql), [56](56-AG-Transport-Performance-Diagnostics.sql); compare rates and multiple samples |
+| Redo queue | [30](30-AG-Synchronization-Diagnostics.sql), [56](56-AG-Transport-Performance-Diagnostics.sql), [33](33-Storage-Performance-Diagnostics.sql) |
+| Uncertain / resolving | [28](28-Always-On-Endpoint-Diagnostics.sql), [29](29-Cluster-Quorum-Assessment.sql), recheck from both replicas |
+| Recurring connectivity failures | [57](57-Always-On-Health-XE-Analysis.sql), [59](59-DNS-Resolution-Diagnostics.ps1), [60](60-Windows-Firewall-Diagnostics.ps1), [61](61-TCP-Port-Process-Diagnostics.ps1), [62](62-Network-Adapter-Diagnostics.ps1), [63](63-Network-Routing-Diagnostics.ps1), [64](64-Cluster-Network-Diagnostics.ps1) |
+| Packet capture (approval only) | [65](65-Network-Packet-Capture.ps1) starts a trace and writes files; not routine read-only monitoring. |
+
+Healthy asynchronous SYNCHRONIZING is normal. Real NOT SYNCHRONIZING, suspension and DISCONNECTED remain critical. A single sample cannot establish duration. Queue estimates are approximate seconds at the reported rate, not guaranteed catch-up times; zero or missing rate means unavailable. Error timestamp is server-local and may be historical. Do not restart, remove an AG database, resume blindly or fail over based on one export. SQL diagnostics 56, 57 and 66 and PowerShell 58–65 are on demand; run network tests at both endpoint hosts. Missing remote DMV rows on a secondary do not alone prove disconnection.
+
 ## Quick Start – Daily Monitoring Workflow
 
-**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all 54 scripts routinely.
+**Run 26 first → run 25 only on affected instances → use Check_ID to select the individual diagnostic script → verify the finding.** Script 24 is optional for detailed assessment. Do not execute all diagnostic scripts routinely.
 
 | Step | Script / action | When to use |
 |---:|---|---|

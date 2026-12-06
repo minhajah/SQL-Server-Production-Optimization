@@ -78,7 +78,46 @@ END CATCH;
 BEGIN TRY
 IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0 INSERT #RS34Findings VALUES (4,'INFO','AG','HADR not enabled'); ELSE BEGIN
     INSERT #RS34Findings
-    SELECT 4, CASE WHEN d.is_suspended=1 OR d.synchronization_state_desc='NOT SYNCHRONIZING' OR r.connected_state_desc='DISCONNECTED' THEN 'CRITICAL' WHEN d.synchronization_health_desc IS NULL THEN 'REVIEW' WHEN d.synchronization_health_desc<>'HEALTHY' OR d.log_send_queue_size>1048576 OR d.redo_queue_size>1048576 THEN 'WARNING' ELSE 'OK' END, CONCAT(g.name,'/',c.database_name,'/',a.replica_server_name), CONCAT('Role=',r.role_desc,'; sync=',d.synchronization_state_desc,'; mode=',a.availability_mode_desc,'; send KB=',d.log_send_queue_size,'; redo KB=',d.redo_queue_size,'; local=',d.is_local) FROM sys.dm_hadr_database_replica_states d JOIN sys.availability_groups g ON g.group_id=d.group_id JOIN sys.availability_databases_cluster c ON c.group_database_id=d.group_database_id JOIN sys.availability_replicas a ON a.replica_id=d.replica_id LEFT JOIN sys.dm_hadr_availability_replica_states r ON r.replica_id=d.replica_id AND r.group_id=d.group_id;
+    SELECT 4, CASE
+        WHEN d.is_suspended = 1 OR r.connected_state_desc = 'DISCONNECTED'
+          OR d.synchronization_state_desc = 'NOT SYNCHRONIZING'
+          OR d.database_state_desc IN ('SUSPECT','RECOVERY_PENDING','EMERGENCY') THEN 'CRITICAL'
+        WHEN r.role_desc IS NULL OR r.role_desc = 'RESOLVING'
+          OR d.synchronization_health_desc IS NULL OR d.synchronization_state_desc IS NULL THEN 'REVIEW'
+        WHEN d.synchronization_health_desc <> 'HEALTHY'
+          OR (a.availability_mode_desc = 'SYNCHRONOUS_COMMIT' AND r.role_desc = 'SECONDARY' AND d.synchronization_state_desc <> 'SYNCHRONIZED')
+          OR d.log_send_queue_size > 1048576 OR d.redo_queue_size > 1048576 THEN 'WARNING'
+        ELSE 'OK' END, CONCAT(g.name,'/',c.database_name,'/',a.replica_server_name), CONCAT('Role=',r.role_desc,'; sync=',d.synchronization_state_desc,'; mode=',a.availability_mode_desc,'; send KB=',d.log_send_queue_size,'; redo KB=',d.redo_queue_size,'; local=',d.is_local,
+        '; issue=',CASE WHEN d.is_suspended=1 THEN 'DATA_SUSPENDED'
+        WHEN r.connected_state_desc='DISCONNECTED' THEN 'REPLICA_DISCONNECTED'
+        WHEN d.database_state_desc IN ('SUSPECT','RECOVERY_PENDING','EMERGENCY') THEN 'DATABASE_STATE'
+        WHEN d.synchronization_state_desc='NOT SYNCHRONIZING' THEN 'NOT_SYNCHRONIZING'
+        WHEN r.role_desc IS NULL OR r.role_desc='RESOLVING' OR d.synchronization_health_desc IS NULL OR d.synchronization_state_desc IS NULL THEN 'STATE_UNCERTAIN'
+        WHEN d.log_send_queue_size>1048576 THEN 'SEND_QUEUE'
+        WHEN d.redo_queue_size>1048576 THEN 'REDO_QUEUE'
+        WHEN d.synchronization_health_desc<>'HEALTHY' OR (a.availability_mode_desc='SYNCHRONOUS_COMMIT' AND r.role_desc='SECONDARY' AND d.synchronization_state_desc<>'SYNCHRONIZED') THEN 'SYNC_HEALTH'
+        ELSE 'HEALTHY' END,'; connected=',COALESCE(r.connected_state_desc,'UNKNOWN'),'; suspended=',d.is_suspended,'; suspend reason=',d.suspend_reason_desc,
+        '; health=',d.synchronization_health_desc,'; DB state=',d.database_state_desc,
+        '; send KB/s=',d.log_send_rate,'; redo KB/s=',d.redo_rate,
+        '; send ETA sec=',CONVERT(decimal(19,1),d.log_send_queue_size*1.0/NULLIF(d.log_send_rate,0)),
+        '; redo ETA sec=',CONVERT(decimal(19,1),d.redo_queue_size*1.0/NULLIF(d.redo_rate,0)),
+        '; last error=',r.last_connect_error_number,'; last error local time=',CONVERT(varchar(30),r.last_connect_error_timestamp,121))
+    FROM sys.dm_hadr_database_replica_states d
+    JOIN sys.availability_groups g ON g.group_id=d.group_id
+    JOIN sys.availability_databases_cluster c ON c.group_database_id=d.group_database_id AND c.group_id=d.group_id
+    JOIN sys.availability_replicas a ON a.replica_id=d.replica_id AND a.group_id=d.group_id
+    LEFT JOIN sys.dm_hadr_availability_replica_states r ON r.replica_id=d.replica_id AND r.group_id=d.group_id;
+    INSERT #RS34Findings
+    SELECT 4, 'CRITICAL', CONCAT(g.name,'/<replica>/',a.replica_server_name),
+        CONCAT('Role=',r.role_desc,'; sync=; mode=',a.availability_mode_desc,'; send KB=; redo KB=; local=',r.is_local,
+               '; issue=REPLICA_DISCONNECTED; connected=DISCONNECTED; last error=',r.last_connect_error_number,
+               '; last error local time=',CONVERT(varchar(30),r.last_connect_error_timestamp,121))
+    FROM sys.dm_hadr_availability_replica_states r
+    JOIN sys.availability_groups g ON g.group_id=r.group_id
+    JOIN sys.availability_replicas a ON a.group_id=r.group_id AND a.replica_id=r.replica_id
+    WHERE r.connected_state_desc='DISCONNECTED'
+      AND NOT EXISTS (SELECT 1 FROM sys.dm_hadr_database_replica_states d WHERE d.group_id=r.group_id AND d.replica_id=r.replica_id);
+
 END;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=4) INSERT #RS34Findings VALUES (4,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY

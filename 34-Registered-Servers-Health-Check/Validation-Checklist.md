@@ -89,3 +89,12 @@
 - [ ] Test each new diagnostic in UAT; use approved database parameters in 46/47.
 - [ ] Test CDC-disabled and NULL aggregate cases again.
 - [ ] Test multi-server merged output and missing instance coverage.
+
+
+## AG revision validation (pending runtime)
+- [ ] Standalone, sync healthy, async healthy, resolving and suspended replicas.
+- [ ] Disconnected replica with and without visible database states; compare both nodes.
+- [ ] Zero/NULL send and redo rates; no divide-by-zero.
+- [ ] Script 55 retains 105 SQL output columns, 20 categories; verify actual CSV header order.
+- [ ] No AG findings suppressed; Excel grouping is investigative, not proof of common cause.
+- [ ] Validate on UAT and an approved production pilot.
