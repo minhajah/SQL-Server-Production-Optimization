@@ -1,23 +1,15 @@
-/*
-============================================================
-Project : SQL Server Production Optimization
-Module  : 34 - Registered Servers Health Check
-Script  : 67-TDE-Status-Assessment.sql
-Type    : Read-Only Monitoring Assessment
-Impact  : Controlled - UAT validation pending
-Frequency: Daily via 55; targeted standalone
-============================================================
-*/
+-- Module 34 | 67-TDE-Status-Assessment.sql | Read-only | dedicated SSMS session
 USE master;
-GO
 SET NOCOUNT ON;
 SET LOCK_TIMEOUT 5000;
 SET DEADLOCK_PRIORITY LOW;
-
-SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) Server_Name, SYSUTCDATETIME() Capture_Time_UTC, q.*
-FROM (
-SELECT 67, CASE WHEN d.state<>0 OR d.source_database_id IS NOT NULL THEN 'REVIEW'
+DECLARE @FResults TABLE (Check_ID int,Status varchar(12),Item nvarchar(512),Finding nvarchar(4000));
+-- CHECK 67: Group F
+BEGIN TRY
+INSERT @FResults (Check_ID,Status,Item,Finding)
+ SELECT 67, CASE WHEN d.state<>0 OR d.source_database_id IS NOT NULL THEN 'REVIEW'
  WHEN k.encryption_state=3 AND d.is_encrypted=1 THEN 'OK'
+ WHEN d.is_encrypted=1 AND (k.encryption_state IS NULL OR k.encryption_state IN (0,1)) THEN 'WARNING'
  ELSE 'REVIEW' END,
  d.name,
  CONCAT(N'Database state=',d.state_desc,N'; TDE flag=',d.is_encrypted,
@@ -26,8 +18,12 @@ SELECT 67, CASE WHEN d.state<>0 OR d.source_database_id IS NOT NULL THEN 'REVIEW
  N'; algorithm=',COALESCE(k.key_algorithm,'N/A'),N'; key bits=',COALESCE(CONVERT(varchar(12),k.key_length),'N/A'),
  N'; verify approved TDE policy and replica evidence')
 FROM sys.databases d LEFT JOIN sys.dm_database_encryption_keys k ON k.database_id=d.database_id
-WHERE d.database_id>4
-) q(Check_ID,Status,Item,Finding);
+WHERE d.database_id>4;
+IF NOT EXISTS (SELECT 1 FROM @FResults WHERE Check_ID=67) INSERT @FResults VALUES (67,'REVIEW','Coverage','No rows returned; verify visibility and applicability');
+END TRY
+BEGIN CATCH
+ INSERT @FResults VALUES (67,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
 
-SET LOCK_TIMEOUT -1;
-SET DEADLOCK_PRIORITY NORMAL;
+SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) Server_Name,SYSUTCDATETIME() Capture_Time_UTC,Check_ID,Status,Item,Finding FROM @FResults ORDER BY Status,Item;
+-- Dedicated session: monitoring settings remain in effect; close window after use.

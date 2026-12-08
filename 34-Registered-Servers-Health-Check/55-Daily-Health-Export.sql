@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-E - V8 development candidate; 106 columns; 28 daily checks
+Revision : 3.0-F - V8 development candidate; 106 columns; 31 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -676,10 +676,12 @@ END CATCH;
 
 
 -- Daily extension: TDE and worker pressure (no new export columns)
+-- CHECK 67: Group F
 BEGIN TRY
- INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+INSERT #RS34Findings (Check_ID,Status,Item,Finding)
  SELECT 67, CASE WHEN d.state<>0 OR d.source_database_id IS NOT NULL THEN 'REVIEW'
  WHEN k.encryption_state=3 AND d.is_encrypted=1 THEN 'OK'
+ WHEN d.is_encrypted=1 AND (k.encryption_state IS NULL OR k.encryption_state IN (0,1)) THEN 'WARNING'
  ELSE 'REVIEW' END,
  d.name,
  CONCAT(N'Database state=',d.state_desc,N'; TDE flag=',d.is_encrypted,
@@ -689,11 +691,12 @@ BEGIN TRY
  N'; verify approved TDE policy and replica evidence')
 FROM sys.databases d LEFT JOIN sys.dm_database_encryption_keys k ON k.database_id=d.database_id
 WHERE d.database_id>4;
- IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=67) INSERT #RS34Findings VALUES (67,'REVIEW','Coverage','No rows returned; verify permissions and applicability');
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=67) INSERT #RS34Findings VALUES (67,'REVIEW','Coverage','No rows returned; verify visibility and applicability');
 END TRY
 BEGIN CATCH
- INSERT #RS34Findings VALUES (67,'ERROR','Check failed',ERROR_MESSAGE());
+ INSERT #RS34Findings VALUES (67,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
+
 BEGIN TRY
  INSERT #RS34Findings (Check_ID,Status,Item,Finding)
  SELECT 70, CASE WHEN s.Schedulers=0 OR i.max_workers_count IS NULL THEN 'REVIEW'
@@ -947,10 +950,69 @@ BEGIN CATCH
  INSERT #RS34Findings VALUES (13,'ERROR',CASE WHEN ERROR_NUMBER()=1222 THEN 'Lock timeout - collection incomplete' ELSE 'Check failed' END,CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
 
+-- CHECK 51: Group F
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 51,CASE WHEN CONVERT(int,value_in_use)=1 THEN 'REVIEW' ELSE 'INFO' END,name,
+ CONCAT('Enabled=',CONVERT(int,value_in_use),'; verify approved security baseline')
+FROM sys.configurations WHERE name IN ('xp_cmdshell','Ole Automation Procedures','clr enabled','Ad Hoc Distributed Queries','cross db ownership chaining','remote admin connections');
+IF ISNULL(IS_SRVROLEMEMBER('sysadmin'),0)<>1
+ INSERT #RS34Findings VALUES (51,'REVIEW','Coverage','Full privileged login visibility not established');
+ELSE
+BEGIN
+ INSERT #RS34Findings
+ SELECT 51,CASE WHEN p.is_disabled=0 THEN 'REVIEW' ELSE 'INFO' END,p.name,
+ CONCAT('Direct role=',r.name,'; disabled=',p.is_disabled,'; type=',p.type_desc,'; verify authorization; nested and effective permissions not assessed')
+ FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id=m.role_principal_id JOIN sys.server_principals p ON p.principal_id=m.member_principal_id
+ WHERE r.name IN ('sysadmin','securityadmin','serveradmin','setupadmin','processadmin','diskadmin','dbcreator','bulkadmin');
+ INSERT #RS34Findings
+ SELECT 51,CASE WHEN is_disabled=0 THEN 'REVIEW' ELSE 'INFO' END,name,CONCAT('Built-in administrator SID 0x01; disabled=',is_disabled,'; verify policy') FROM sys.server_principals WHERE sid=0x01;
+END;
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=51) INSERT #RS34Findings VALUES (51,'REVIEW','Coverage','No rows returned; verify visibility and applicability');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (51,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
+-- CHECK 69: Group F
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 69,CASE WHEN k.database_id IS NULL OR k.encryptor_type IS NULL THEN 'REVIEW'
+ WHEN k.encryptor_type<>'CERTIFICATE' THEN 'REVIEW'
+ WHEN c.certificate_id IS NULL THEN 'REVIEW'
+ WHEN c.pvt_key_encryption_type='NA' THEN 'WARNING'
+ WHEN c.pvt_key_last_backup_date IS NULL THEN 'WARNING'
+ WHEN c.expiry_date<=DATEADD(day,30,GETUTCDATE()) THEN 'REVIEW' ELSE 'INFO' END,
+ d.name,CONCAT('Protector type=',COALESCE(k.encryptor_type,'UNKNOWN'),'; thumbprint=',COALESCE(CONVERT(varchar(42),k.encryptor_thumbprint,1),'UNKNOWN'),'; certificate=',COALESCE(c.name,'NOT VISIBLE'),'; expiry UTC=',COALESCE(CONVERT(varchar(30),c.expiry_date,121),'UNKNOWN'),'; private key export=',COALESCE(CONVERT(varchar(30),c.pvt_key_last_backup_date,121),'UNKNOWN'),'; private key type=',COALESCE(c.pvt_key_encryption_type,'UNKNOWN'),'; expiry alone does not stop TDE; verify secure backup and each replica')
+FROM sys.databases d LEFT JOIN sys.dm_database_encryption_keys k ON k.database_id=d.database_id
+LEFT JOIN master.sys.certificates c ON k.encryptor_type='CERTIFICATE' AND c.thumbprint=k.encryptor_thumbprint
+WHERE d.database_id>4 AND (d.is_encrypted=1 OR k.encryption_state IN (2,3,4,5,6));
+IF NOT EXISTS(SELECT 1 FROM #RS34Findings WHERE Check_ID=69)
+ INSERT #RS34Findings VALUES (69,'REVIEW','Coverage','No active TDE protectors observed; verify Check 67 and metadata visibility');
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=69) INSERT #RS34Findings VALUES (69,'REVIEW','Coverage','No rows returned; verify visibility and applicability');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (69,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
+-- CHECK 71: Group F
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 71,CASE WHEN COUNT_BIG(*)=0 THEN 'REVIEW'
+ WHEN SUM(CASE WHEN c.encrypt_option='FALSE' THEN CONVERT(bigint,1) ELSE CONVERT(bigint,0) END)>0 THEN 'REVIEW' ELSE 'INFO' END,
+ 'User TCP connections',CONCAT('Observed=',COUNT_BIG(*),'; encrypted=',COALESCE(SUM(CONVERT(bigint,CASE WHEN c.encrypt_option='TRUE' THEN 1 ELSE 0 END)),0),'; unencrypted=',COALESCE(SUM(CONVERT(bigint,CASE WHEN c.encrypt_option='FALSE' THEN 1 ELSE 0 END)),0),'; unknown=',COALESCE(SUM(CONVERT(bigint,CASE WHEN c.encrypt_option IS NULL OR c.encrypt_option NOT IN ('TRUE','FALSE') THEN 1 ELSE 0 END)),0),'; snapshot only; TLS protocol, certificate trust, expiry and Force Encryption not proven')
+FROM sys.dm_exec_connections c JOIN sys.dm_exec_sessions ses ON ses.session_id=c.session_id
+WHERE ses.is_user_process=1 AND c.net_transport='TCP' AND c.parent_connection_id IS NULL AND c.session_id<>@@SPID;
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=71) INSERT #RS34Findings VALUES (71,'REVIEW','Coverage','No rows returned; verify visibility and applicability');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (71,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
 -- CHECK 80: local collection coverage (not a health verdict).
 -- Keep this list synchronized with the daily contract as groups are integrated.
 DECLARE @A80Expected TABLE (Check_ID int PRIMARY KEY);
-INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(13),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70);
+INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(13),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70),(51),(69),(71);
 INSERT #RS34Findings (Check_ID,Status,Item,Finding)
 SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check produced no rows'
 FROM @A80Expected e WHERE NOT EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID);
@@ -963,7 +1025,7 @@ FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID
 IF @ExportInventoryStatus <> 'OK'
     INSERT #RS34Findings VALUES (80,'ERROR',N'Export inventory',N'Inventory collection did not complete; inspect Inventory_Error');
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=80)
-    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 27 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
+    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 30 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
 
 ------------------------------------------------------------
 -- SECTION 23: Single Export Result

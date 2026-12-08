@@ -18,9 +18,9 @@ SET DEADLOCK_PRIORITY LOW;
 -- Metadata visibility must be verified; explicit DENY may still limit results.
 DECLARE @Results TABLE (Database_Name sysname, User_Name sysname NULL, Status varchar(12), Finding nvarchar(4000));
 DECLARE @db sysname, @state int, @access int, @snapshot int, @sql nvarchar(max);
-IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DEFINITION'),0)<>1
+IF ISNULL(IS_SRVROLEMEMBER('sysadmin'),0)<>1
 BEGIN
- INSERT @Results VALUES (N'master',NULL,'REVIEW',N'Server login metadata visibility insufficient; use an approved account.');
+ INSERT @Results VALUES (N'master',NULL,'REVIEW',N'Full server login visibility not established; use an approved account.');
 END
 ELSE
 BEGIN
@@ -38,7 +38,7 @@ BEGIN
     SELECT DB_NAME(),CAST(NULL AS sysname),''REVIEW'',N''Insufficient database metadata visibility.'';
    ELSE
    BEGIN
-    SELECT DB_NAME(),dp.name,''REVIEW'',N''Instance-authenticated SQL user SID has no visible server login; verify mapping and replica policy.''
+    SELECT DB_NAME(),dp.name,''REVIEW'',CONCAT(N''Instance-authenticated SQL user SID has no matching visible SQL login; user SID='',CONVERT(varchar(172),dp.sid,1),N''; same-name login SID='',COALESCE((SELECT CONVERT(varchar(172),sp2.sid,1) FROM sys.server_principals sp2 WHERE sp2.name COLLATE DATABASE_DEFAULT=dp.name),''NONE''),N''; verify replica policy.'')
     FROM sys.database_principals dp
     WHERE dp.type=''S'' AND dp.authentication_type=1 AND dp.principal_id>4
       AND NOT EXISTS (SELECT 1 FROM sys.server_principals sp WHERE sp.sid=dp.sid AND sp.type=''S'');
@@ -56,5 +56,4 @@ END;
 IF NOT EXISTS(SELECT 1 FROM @Results) INSERT @Results VALUES(N'master',NULL,'REVIEW',N'No visible user databases; verify coverage.');
 SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) Server_Name,SYSUTCDATETIME() Capture_Time_UTC,68 Check_ID,* FROM @Results ORDER BY Database_Name,User_Name;
 
-SET LOCK_TIMEOUT -1;
-SET DEADLOCK_PRIORITY NORMAL;
+-- Dedicated SSMS session: close window after use.
