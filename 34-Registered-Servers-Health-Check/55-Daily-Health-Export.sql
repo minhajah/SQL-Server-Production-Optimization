@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-B - V8 development candidate; 106 columns; 27 daily checks
+Revision : 3.0-C - V8 development candidate; 106 columns; 27 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -148,7 +148,7 @@ END CATCH;
 
 BEGIN TRY
     INSERT #RS34Findings
-    SELECT DISTINCT 5, CASE WHEN v.available_bytes*100.0/NULLIF(v.total_bytes,0)<10 THEN 'CRITICAL' WHEN v.available_bytes*100.0/NULLIF(v.total_bytes,0)<20 THEN 'WARNING' ELSE 'OK' END,v.volume_mount_point,CONCAT('Free GB=',CAST(v.available_bytes/1073741824.0 AS decimal(19,2)),'; free %=',CAST(v.available_bytes*100.0/NULLIF(v.total_bytes,0) AS decimal(9,2))) FROM sys.master_files f CROSS APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v WHERE v.total_bytes>0;
+    SELECT DISTINCT 5, CASE WHEN v.available_bytes IS NULL OR v.total_bytes IS NULL OR v.total_bytes<=0 OR v.available_bytes<0 OR v.available_bytes>v.total_bytes THEN 'REVIEW' WHEN 100.0*v.available_bytes/NULLIF(v.total_bytes,0)<10 THEN 'CRITICAL' WHEN 100.0*v.available_bytes/NULLIF(v.total_bytes,0)<20 OR v.available_bytes<1073741824 THEN 'WARNING' ELSE 'OK' END,COALESCE(NULLIF(v.volume_mount_point,''),CONCAT(DB_NAME(f.database_id),' / ',f.name)),CONCAT('Free GB=',CAST(v.available_bytes/1073741824.0 AS decimal(19,2)),'; free %=',CAST(v.available_bytes*100.0/NULLIF(v.total_bytes,0) AS decimal(9,2))) FROM sys.master_files f OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v WHERE f.state=0 AND f.type IN (0,1);
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=5) INSERT #RS34Findings VALUES (5,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
@@ -165,13 +165,14 @@ INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
 ;WITH L AS (
     SELECT l.*, d.log_reuse_wait_desc,
         g.GrowableFiles, g.MinVolumeFreeMB,
-        CASE WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
+        CASE WHEN l.UsedPct IS NULL OR l.UsedPct<0 OR l.UsedPct>100 OR l.LogSizeMB IS NULL OR l.LogSizeMB<=0 OR d.database_id IS NULL THEN 'REVIEW'
+             WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
              WHEN l.UsedPct >= 90 THEN 'WARNING' ELSE 'INFO' END AS Status
     FROM @RS34Log l LEFT JOIN sys.databases d ON d.name=l.DatabaseName
     OUTER APPLY (
-        SELECT SUM(CASE WHEN f.growth>0 AND (f.max_size=-1 OR f.max_size>f.size)
+        SELECT SUM(CASE WHEN f.growth>0 AND (CASE WHEN f.max_size=-1 THEN 268435456 ELSE f.max_size END)>f.size
                          AND v.available_bytes >= x.NextGrowthBytes
-                         AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
+                         AND (CONVERT(bigint,CASE WHEN f.max_size=-1 THEN 268435456 ELSE f.max_size END)-f.size)*8192 >= x.NextGrowthBytes
                         THEN 1 ELSE 0 END) AS GrowableFiles,
                (SELECT MIN(v2.available_bytes/1048576.0)
                 FROM sys.master_files f2
@@ -332,8 +333,23 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-    INSERT #RS34Findings
-    SELECT 14, 'INFO','tempdb',CONCAT('Data MB=',(CASE WHEN SUM(CASE WHEN total_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,total_page_count),0)) END)/128.0,'; unallocated MB=',(CASE WHEN SUM(CASE WHEN unallocated_extent_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,unallocated_extent_page_count),0)) END)/128.0,'; version store MB=',(CASE WHEN SUM(CASE WHEN version_store_reserved_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,version_store_reserved_page_count),0)) END)/128.0,'; internal MB=',(CASE WHEN SUM(CASE WHEN internal_object_reserved_page_count IS NULL THEN 1 ELSE 0 END)=0 THEN SUM(ISNULL(CONVERT(bigint,internal_object_reserved_page_count),0)) END)/128.0) FROM tempdb.sys.dm_db_file_space_usage;
+;WITH T AS (
+ SELECT CASE WHEN COUNT_BIG(*)=COUNT_BIG(total_page_count) THEN SUM(CONVERT(bigint,total_page_count)) END AS total_pages,
+ CASE WHEN COUNT_BIG(*)=COUNT_BIG(unallocated_extent_page_count) THEN SUM(CONVERT(bigint,unallocated_extent_page_count)) END AS free_pages,
+ CASE WHEN COUNT_BIG(*)=COUNT_BIG(version_store_reserved_page_count) THEN SUM(CONVERT(bigint,version_store_reserved_page_count)) END AS version_pages,
+ CASE WHEN COUNT_BIG(*)=COUNT_BIG(internal_object_reserved_page_count) THEN SUM(CONVERT(bigint,internal_object_reserved_page_count)) END AS internal_pages,
+ CASE WHEN COUNT_BIG(*)=COUNT_BIG(user_object_reserved_page_count) THEN SUM(CONVERT(bigint,user_object_reserved_page_count)) END AS user_pages
+ FROM tempdb.sys.dm_db_file_space_usage
+), U AS (
+ SELECT *,100.0*(total_pages-free_pages)/NULLIF(total_pages,0) AS used_pct FROM T
+), A AS (
+ SELECT *,CASE WHEN total_pages IS NULL OR total_pages<=0 OR free_pages IS NULL OR free_pages<0 OR free_pages>total_pages THEN 'REVIEW'
+ WHEN used_pct>=95 AND free_pages/128.0<512 THEN 'CRITICAL'
+ WHEN used_pct>=90 AND free_pages/128.0<1024 THEN 'WARNING'
+ WHEN version_pages IS NULL OR internal_pages IS NULL OR user_pages IS NULL THEN 'REVIEW'
+ WHEN used_pct>=90 THEN 'REVIEW' ELSE 'INFO' END AS Status FROM U
+)
+INSERT #RS34Findings SELECT 14,Status,'tempdb',CONCAT('Data MB=',total_pages/128.0,'; unallocated MB=',free_pages/128.0,'; version store MB=',version_pages/128.0,'; internal MB=',internal_pages/128.0,'; user MB=',user_pages/128.0,'; allocated used %=',CAST(used_pct AS decimal(9,2)),'; current allocation only; check 07 for log and 41 for growth') FROM A;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=14) INSERT #RS34Findings VALUES (14,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
@@ -520,12 +536,21 @@ END CATCH;
 BEGIN TRY
 INSERT #RS34Findings (Check_ID,Status,Item,Finding)
 SELECT 41,q.Status,q.Item,q.Finding FROM (
-SELECT CASE WHEN f.growth=0 OR (f.max_size>0 AND f.size>=f.max_size) THEN 'REVIEW' WHEN v.available_bytes IS NULL THEN 'REVIEW' WHEN v.available_bytes<1073741824 THEN 'WARNING' ELSE 'INFO' END AS Status,
+SELECT CASE WHEN f.growth=0 OR f.max_size=0 OR h.RemainingBytes<=0 THEN 'REVIEW'
+ WHEN v.available_bytes IS NULL OR v.available_bytes<0 OR h.RemainingBytes IS NULL THEN 'REVIEW'
+ WHEN v.available_bytes<1073741824 OR v.available_bytes<x.NextGrowthBytes OR h.RemainingBytes<x.NextGrowthBytes THEN 'WARNING'
+ WHEN h.RemainingBytes<1073741824 THEN 'REVIEW' ELSE 'INFO' END AS Status,
  CONCAT(DB_NAME(f.database_id),' / ',f.name) AS Item,
- CONCAT('Type=',f.type_desc,'; allocated MB=',f.size/128.0,'; max pages=',f.max_size,'; growth=',f.growth,'; percent growth=',f.is_percent_growth,'; volume free MB=',v.available_bytes/1048576.0,'; restrictions may be intentional') AS Finding
-FROM sys.master_files f JOIN sys.databases d ON d.database_id=f.database_id
+ CONCAT('Type=',f.type_desc,'; allocated MB=',f.size/128.0,'; max pages=',f.max_size,'; growth=',f.growth,'; percent growth=',f.is_percent_growth,'; volume free MB=',v.available_bytes/1048576.0,'; restrictions may be intentional; remaining configured or engine growth MB=',h.RemainingBytes/1048576.0,'; estimated next growth MB=',x.NextGrowthBytes/1048576.0,'; shared volume capacity not additive; internal free space not measured') AS Finding
+FROM (
+ SELECT database_id,file_id,name,type,type_desc,size,max_size,growth,is_percent_growth,state FROM sys.master_files WHERE database_id<>2
+ UNION ALL
+ SELECT 2,file_id,name,type,type_desc,size,max_size,growth,is_percent_growth,state FROM tempdb.sys.database_files
+) f JOIN sys.databases d ON d.database_id=f.database_id
 OUTER APPLY sys.dm_os_volume_stats(f.database_id,f.file_id) v
-WHERE f.type IN (0,1) AND d.state=0 AND d.is_read_only=0 AND d.source_database_id IS NULL
+CROSS APPLY (SELECT CASE WHEN f.is_percent_growth=1 THEN CEILING(CONVERT(decimal(28,4),f.size)*f.growth/100.0/8)*65536 ELSE CONVERT(bigint,f.growth)*8192 END AS NextGrowthBytes) x
+CROSS APPLY (SELECT (CASE WHEN f.max_size=0 OR f.growth=0 THEN CONVERT(bigint,f.size) WHEN f.max_size=-1 AND f.type=1 THEN CONVERT(bigint,268435456) WHEN f.max_size=-1 AND f.type=0 THEN CONVERT(bigint,2147483647) ELSE CONVERT(bigint,f.max_size) END-CONVERT(bigint,f.size))*8192 AS RemainingBytes) h
+WHERE f.type IN (0,1) AND f.state=0 AND d.state=0 AND d.is_read_only=0 AND d.source_database_id IS NULL
 ) q;
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=41) INSERT #RS34Findings VALUES (41,'REVIEW','Coverage','No rows returned; verify applicability and permissions');
 END TRY

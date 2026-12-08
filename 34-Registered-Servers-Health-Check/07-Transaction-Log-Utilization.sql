@@ -24,13 +24,14 @@ INSERT @RS34Log EXEC ('DBCC SQLPERF(LOGSPACE) WITH NO_INFOMSGS');
 ;WITH L AS (
     SELECT l.*, d.log_reuse_wait_desc,
         g.GrowableFiles, g.MinVolumeFreeMB,
-        CASE WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
+        CASE WHEN l.UsedPct IS NULL OR l.UsedPct<0 OR l.UsedPct>100 OR l.LogSizeMB IS NULL OR l.LogSizeMB<=0 OR d.database_id IS NULL THEN 'REVIEW'
+             WHEN l.UsedPct >= 95 AND (d.log_reuse_wait_desc IS NULL OR d.log_reuse_wait_desc <> 'NOTHING' OR ISNULL(g.GrowableFiles,0)=0) THEN 'CRITICAL'
              WHEN l.UsedPct >= 90 THEN 'WARNING' ELSE 'INFO' END AS Status
     FROM @RS34Log l LEFT JOIN sys.databases d ON d.name=l.DatabaseName
     OUTER APPLY (
-        SELECT SUM(CASE WHEN f.growth>0 AND (f.max_size=-1 OR f.max_size>f.size)
+        SELECT SUM(CASE WHEN f.growth>0 AND (CASE WHEN f.max_size=-1 THEN 268435456 ELSE f.max_size END)>f.size
                          AND v.available_bytes >= x.NextGrowthBytes
-                         AND (f.max_size=-1 OR (CONVERT(bigint,f.max_size)-f.size)*8192 >= x.NextGrowthBytes)
+                         AND (CONVERT(bigint,CASE WHEN f.max_size=-1 THEN 268435456 ELSE f.max_size END)-f.size)*8192 >= x.NextGrowthBytes
                         THEN 1 ELSE 0 END) AS GrowableFiles,
                (SELECT MIN(v2.available_bytes/1048576.0)
                 FROM sys.master_files f2
