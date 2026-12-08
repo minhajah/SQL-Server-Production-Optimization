@@ -1,4 +1,4 @@
-/*
+﻿/*
 ============================================================
 Project : SQL Server Production Optimization
 Module  : 34 - Registered Servers Health Check
@@ -7,7 +7,10 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 2.0 - Structured technical export; existing checks retained
+Revision : 2.1 - Fixed 106-column Excel projection; existing checks retained
+Export   : Disable SSMS Add server name/login name to results.
+           [Server Name] is supplied by SQL (instance identity, not SSMS alias).
+           Export_Schema remains 55-v2.0 for normalized workbook compatibility.
 ============================================================
 */
 
@@ -663,8 +666,10 @@ END CATCH;
 -- One row per finding, not per server. Derive summary and exceptions in Excel.
 -- Run IDs are per-instance, not shared across the registered server group.
 -- Compare the expected server list against returned servers separately.
+-- SQL supplies the former SSMS prefix: disable SSMS automatic server/login columns.
 DECLARE @ExportFinishedUTC datetime2(7) = SYSUTCDATETIME();
-SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS Server_Name,
+SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS [Server Name],
+       CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS Server_Name,
        @ExportFinishedUTC AS Capture_Time_UTC,
        Check_ID, Status, Item, Finding,
        CONVERT(char(36), @ExportRunID) AS Instance_Run_ID,
