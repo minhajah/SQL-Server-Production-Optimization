@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-F - V8 development candidate; 106 columns; 31 daily checks
+Revision : 3.0-H - V8 release candidate; 106 columns; 35 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -1011,8 +1011,57 @@ END CATCH;
 
 -- CHECK 80: local collection coverage (not a health verdict).
 -- Keep this list synchronized with the daily contract as groups are integrated.
+-- GROUP G: Check 21
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 21, CASE WHEN p.LastGood IS NULL OR p.LastGood<=CONVERT(datetime,'19000101',112) OR p.LastGood>GETDATE() THEN 'REVIEW' WHEN p.LastGood<DATEADD(day,-8,GETDATE()) THEN 'WARNING' ELSE 'INFO' END,
+ d.name, CONCAT('Last successful CHECKDB=',COALESCE(CONVERT(varchar(30),p.LastGood,121),'Unknown'),'; example threshold=8 days; AG evidence may reflect primary; not proof of local replica integrity')
+FROM sys.databases d CROSS APPLY (SELECT TRY_CONVERT(datetime,DATABASEPROPERTYEX(d.name,'LastGoodCheckDbTime')) AS LastGood) p
+WHERE d.state=0 AND d.database_id<>2 AND d.source_database_id IS NULL;
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=21) INSERT #RS34Findings VALUES (21,'REVIEW','Coverage','No rows returned; verify applicability and permissions');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (21,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line=',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
+-- GROUP G: Check 22
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 22, CASE WHEN value<>value_in_use THEN 'REVIEW' ELSE 'INFO' END, name,
+ CONCAT('Configured=',CONVERT(nvarchar(128),value),'; effective=',CONVERT(nvarchar(128),value_in_use),'; dynamic=',is_dynamic,'; difference may be intentional; compare approved baseline')
+FROM sys.configurations WHERE name IN ('max server memory (MB)','min server memory (MB)','max degree of parallelism','cost threshold for parallelism','backup compression default','optimize for ad hoc workloads','max worker threads');
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=22) INSERT #RS34Findings VALUES (22,'REVIEW','Coverage','No rows returned; verify applicability and permissions');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (22,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line=',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
+-- GROUP G: Check 43
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 43, CASE WHEN EXISTS (SELECT 1 FROM msdb.dbo.sysalerts a JOIN msdb.dbo.sysnotifications n ON n.alert_id=a.id JOIN msdb.dbo.sysoperators o ON o.id=n.operator_id WHERE a.message_id=v.ErrorNumber AND a.enabled=1 AND o.enabled=1 AND (n.notification_method & 1)=1 AND NULLIF(LTRIM(RTRIM(o.email_address)),'') IS NOT NULL) THEN 'INFO' ELSE 'REVIEW' END,
+ CONCAT('Error ',v.ErrorNumber), 'Exact-error enabled email alert coverage assessment; INFO means matching configuration only; severity alerts or external monitoring may cover gaps; verify filters, Agent and delivery separately'
+FROM (VALUES(823),(824),(825)) v(ErrorNumber);
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=43) INSERT #RS34Findings VALUES (43,'REVIEW','Coverage','No rows returned; verify applicability and permissions');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (43,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line=',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
+-- GROUP G: Check 45
+BEGIN TRY
+INSERT #RS34Findings
+SELECT 45, CASE WHEN is_auto_close_on=1 OR is_auto_shrink_on=1 OR page_verify_option_desc<>'CHECKSUM' OR is_auto_update_stats_on=0 OR is_auto_create_stats_on=0 THEN 'REVIEW' ELSE 'INFO' END,
+ name, CONCAT('Auto close=',is_auto_close_on,'; auto shrink=',is_auto_shrink_on,'; page verify=',page_verify_option_desc,'; auto update stats=',is_auto_update_stats_on,'; auto create stats=',is_auto_create_stats_on,'; compatibility=',compatibility_level,'; review approved application exceptions')
+FROM sys.databases WHERE database_id>4 AND state=0 AND source_database_id IS NULL;
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=45) INSERT #RS34Findings VALUES (45,'REVIEW','Coverage','No rows returned; verify applicability and permissions');
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (45,'ERROR','Check failed',CONCAT('Error ',ERROR_NUMBER(),'; line=',ERROR_LINE(),'; ',ERROR_MESSAGE()));
+END CATCH;
+
 DECLARE @A80Expected TABLE (Check_ID int PRIMARY KEY);
-INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(13),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70),(51),(69),(71);
+INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(13),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70),(51),(69),(71),(21),(22),(43),(45);
 INSERT #RS34Findings (Check_ID,Status,Item,Finding)
 SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check produced no rows'
 FROM @A80Expected e WHERE NOT EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID);
@@ -1025,7 +1074,7 @@ FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID
 IF @ExportInventoryStatus <> 'OK'
     INSERT #RS34Findings VALUES (80,'ERROR',N'Export inventory',N'Inventory collection did not complete; inspect Inventory_Error');
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=80)
-    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 30 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
+    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 34 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
 
 ------------------------------------------------------------
 -- SECTION 23: Single Export Result
