@@ -14,9 +14,9 @@ USE master;
 SET NOCOUNT ON;
 DECLARE @DPrevLock int=@@LOCK_TIMEOUT, @DPrevPriority int;
 SELECT @DPrevPriority=deadlock_priority FROM sys.dm_exec_sessions WHERE session_id=@@SPID;
-SET LOCK_TIMEOUT 1000;
+SET LOCK_TIMEOUT 5000;
 SET DEADLOCK_PRIORITY LOW;
-CREATE TABLE #RS34DStandalone (Check_ID int,Status varchar(12),Item nvarchar(512),Finding nvarchar(4000));
+DECLARE @RS34DStandalone TABLE (Check_ID int,Status varchar(12),Item nvarchar(512),Finding nvarchar(4000));
 BEGIN TRY
 DECLARE @D12MaxRows int=50, @D12AgeMinutes int=30;
 DECLARE @D12Results TABLE (Check_ID int,Status varchar(12),Item nvarchar(512),Finding nvarchar(4000),CandidateRows bigint);
@@ -44,17 +44,16 @@ DECLARE @D12Results TABLE (Check_ID int,Status varchar(12),Item nvarchar(512),Fi
 )
 INSERT @D12Results SELECT TOP (@D12MaxRows) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; Possible CDC capture (verify job)=',CDC_Candidate,'; program=',program_name,'; query hash=',Query_Hash,'; session state=',SessionState,'; blocked requests=',BlockedRequests,'; oldest user transaction local=',CONVERT(varchar(30),OldestTran,121),'; candidate rows=',CandidateRows,'; output cap=',@D12MaxRows,'; snapshot only'),CandidateRows FROM C
 ORDER BY Is_Blocker DESC,CASE Status WHEN 'WARNING' THEN 0 ELSE 1 END,total_elapsed_time DESC,session_id;
-INSERT #RS34DStandalone SELECT Check_ID,Status,Item,Finding FROM @D12Results;
+INSERT @RS34DStandalone SELECT Check_ID,Status,Item,Finding FROM @D12Results;
 IF EXISTS (SELECT 1 FROM @D12Results WHERE CandidateRows>@D12MaxRows)
- INSERT #RS34DStandalone VALUES (12,'REVIEW','Coverage','Candidate rows exceed output cap; run diagnostic 36 for details');
+ INSERT @RS34DStandalone VALUES (12,'REVIEW','Coverage','Candidate rows exceed output cap; run diagnostic 36 for details');
 IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'),0)=0 AND ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE'),0)=0 AND ISNULL(IS_SRVROLEMEMBER('sysadmin'),0)=0
- INSERT #RS34DStandalone VALUES (12,'REVIEW','Coverage','Full server visibility not established');
-IF NOT EXISTS (SELECT 1 FROM #RS34DStandalone WHERE Check_ID=12) INSERT #RS34DStandalone VALUES (12,'OK','Coverage','No matching requests or long user transactions at sample time');
+ INSERT @RS34DStandalone VALUES (12,'REVIEW','Coverage','Full server visibility not established');
+IF NOT EXISTS (SELECT 1 FROM @RS34DStandalone WHERE Check_ID=12) INSERT @RS34DStandalone VALUES (12,'OK','Coverage','No matching requests or long user transactions at sample time');
 END TRY
 BEGIN CATCH
- INSERT #RS34DStandalone VALUES (12,'ERROR','Check failed',ERROR_MESSAGE());
+ INSERT @RS34DStandalone VALUES (12,'ERROR',CASE WHEN ERROR_NUMBER()=1222 THEN 'Lock timeout - collection incomplete' ELSE 'Check failed' END,CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
-SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS Server_Name,SYSUTCDATETIME() AS Capture_Time_UTC,Check_ID,Status,Item,Finding FROM #RS34DStandalone;
-DROP TABLE #RS34DStandalone;
+SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS Server_Name,SYSUTCDATETIME() AS Capture_Time_UTC,Check_ID,Status,Item,Finding FROM @RS34DStandalone;
 SET LOCK_TIMEOUT @DPrevLock;
 IF @DPrevPriority IS NOT NULL SET DEADLOCK_PRIORITY @DPrevPriority;

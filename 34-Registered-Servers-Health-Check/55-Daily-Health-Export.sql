@@ -371,7 +371,7 @@ IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'),0)=0 AND ISNULL(HAS_P
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=12) INSERT #RS34Findings VALUES (12,'OK','Coverage','No matching requests or long user transactions at sample time');
 END TRY
 BEGIN CATCH
-    INSERT #RS34Findings VALUES (12,'ERROR','Check failed',ERROR_MESSAGE());
+    INSERT #RS34Findings VALUES (12,'ERROR',CASE WHEN ERROR_NUMBER()=1222 THEN 'Lock timeout - collection incomplete' ELSE 'Check failed' END,CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
 
 ------------------------------------------------------------
@@ -944,7 +944,7 @@ BEGIN
 END;
 END TRY
 BEGIN CATCH
- INSERT #RS34Findings VALUES (13,'ERROR','Check failed',ERROR_MESSAGE());
+ INSERT #RS34Findings VALUES (13,'ERROR',CASE WHEN ERROR_NUMBER()=1222 THEN 'Lock timeout - collection incomplete' ELSE 'Check failed' END,CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
 
 -- CHECK 80: local collection coverage (not a health verdict).
