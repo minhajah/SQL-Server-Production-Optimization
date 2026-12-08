@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-C - V8 development candidate; 106 columns; 27 daily checks
+Revision : 3.0-D - V8 development candidate; 106 columns; 28 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -258,7 +258,7 @@ END CATCH;
 
 BEGIN TRY
     INSERT #RS34Findings
-    SELECT 10, CASE WHEN SUM(runnable_tasks_count)>COUNT(*) THEN 'WARNING' ELSE 'INFO' END,'Visible schedulers',CONCAT('Runnable tasks=',SUM(runnable_tasks_count),'; schedulers=',COUNT(*),'; current workers=',SUM(current_workers_count),'; instantaneous sample, not CPU percentage') FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE';
+    SELECT 10, CASE WHEN COUNT(*)=0 THEN 'REVIEW' WHEN SUM(CONVERT(bigint,runnable_tasks_count))>COUNT(*) THEN 'WARNING' ELSE 'INFO' END,'Visible schedulers',CONCAT('Runnable tasks=',SUM(CONVERT(bigint,runnable_tasks_count)),'; schedulers=',COUNT(*),'; current workers=',SUM(CONVERT(bigint,current_workers_count)),'; instantaneous sample, not CPU percentage') FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE';
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=10) INSERT #RS34Findings VALUES (10,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
     DECLARE @CpuXml XML, @CpuTick BIGINT, @NowTick BIGINT, @SqlCpu INT, @IdleCpu INT;
     SELECT @NowTick = ms_ticks FROM sys.dm_os_sys_info;
@@ -290,6 +290,7 @@ BEGIN TRY
         'Memory grants pending', CONCAT('Count=',cntr_value)
     FROM sys.dm_os_performance_counters
     WHERE object_name LIKE '%:Memory Manager' AND counter_name = 'Memory Grants Pending';
+    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=11 AND Item='Memory grants pending') INSERT #RS34Findings VALUES (11,'REVIEW','Coverage','Memory Grants Pending counter unavailable');
     INSERT #RS34Findings
     SELECT 11, 'INFO', name, CONCAT('Configured MB=',CONVERT(nvarchar(128),value_in_use))
     FROM sys.configurations WHERE name IN ('min server memory (MB)','max server memory (MB)');
@@ -303,26 +304,38 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-;WITH Q AS (
-    SELECT r.session_id,DB_NAME(r.database_id) AS Database_Name,s.program_name,
-           r.blocking_session_id,r.total_elapsed_time,r.cpu_time,r.logical_reads,r.wait_type,r.wait_time,r.command,
-           r.open_transaction_count,CONVERT(varchar(18),r.query_hash,1) AS Query_Hash,
-           CASE WHEN EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id) THEN 1 ELSE 0 END AS Is_Blocker,
-           -- CDC candidate only; no dependency on optional CDC system tables.
-           CASE WHEN r.command='WAITFOR' AND r.wait_type='WAITFOR'
-                 AND s.program_name LIKE N'SQLAgent - TSQL JobStep (Job %'
-                 AND EXISTS (SELECT 1 FROM sys.databases d
-                             WHERE d.database_id=r.database_id AND d.is_cdc_enabled=1)
-                THEN 1 ELSE 0 END AS CDC_Candidate
-    FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
-    WHERE s.is_user_process=1 AND r.session_id<>@@SPID
-      AND (r.blocking_session_id<>0 OR r.total_elapsed_time>300000 OR EXISTS (SELECT 1 FROM sys.dm_exec_requests x WHERE x.blocking_session_id=r.session_id))
+DECLARE @D12MaxRows int=50, @D12AgeMinutes int=30;
+DECLARE @D12Results TABLE (Check_ID int,Status varchar(12),Item nvarchar(512),Finding nvarchar(4000),CandidateRows bigint);
+;WITH B AS (
+ SELECT blocking_session_id AS session_id,COUNT_BIG(*) AS BlockedRequests
+ FROM sys.dm_exec_requests WHERE blocking_session_id>0 AND session_id<>@@SPID GROUP BY blocking_session_id
+), T AS (
+ SELECT st.session_id,MIN(a.transaction_begin_time) AS OldestTran
+ FROM sys.dm_tran_session_transactions st JOIN sys.dm_tran_active_transactions a ON a.transaction_id=st.transaction_id
+ WHERE st.is_user_transaction=1 AND a.transaction_state IN (2,4,5) GROUP BY st.session_id
+), Q AS (
+ SELECT s.session_id,DB_NAME(COALESCE(r.database_id,s.database_id)) AS Database_Name,s.program_name,
+ COALESCE(r.blocking_session_id,0) AS blocking_session_id,r.total_elapsed_time,r.wait_type,r.command,
+ s.open_transaction_count,CONVERT(varchar(18),r.query_hash,1) AS Query_Hash,
+ CASE WHEN b.session_id IS NOT NULL THEN 1 ELSE 0 END AS Is_Blocker,
+ COALESCE(b.BlockedRequests,0) AS BlockedRequests,s.status AS SessionState,t.OldestTran,
+ CASE WHEN r.command='WAITFOR' AND r.wait_type='WAITFOR' AND s.program_name LIKE N'SQLAgent - TSQL JobStep (Job %'
+ AND EXISTS (SELECT 1 FROM sys.databases d WHERE d.database_id=r.database_id AND d.is_cdc_enabled=1) THEN 1 ELSE 0 END AS CDC_Candidate
+ FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id
+ LEFT JOIN B b ON b.session_id=s.session_id LEFT JOIN T t ON t.session_id=s.session_id
+ WHERE s.is_user_process=1 AND s.session_id<>@@SPID AND (b.session_id IS NOT NULL OR r.blocking_session_id<>0 OR r.total_elapsed_time>300000 OR t.OldestTran<=DATEADD(minute,-@D12AgeMinutes,GETDATE()))
 ), C AS (
-    SELECT *, CASE WHEN blocking_session_id<>0 OR Is_Blocker=1 THEN 'WARNING'
-          ELSE 'REVIEW' END AS Status FROM Q
+ SELECT *,CASE WHEN Is_Blocker=1 OR blocking_session_id<>0 THEN 'WARNING' ELSE 'REVIEW' END AS Status,
+ COUNT_BIG(*) OVER() AS CandidateRows FROM Q
 )
-INSERT #RS34Findings SELECT TOP (50) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; Possible CDC capture (verify job)=',CDC_Candidate,'; program=',program_name,'; query hash=',Query_Hash) FROM C ORDER BY CASE Status WHEN 'WARNING' THEN 0 WHEN 'REVIEW' THEN 1 ELSE 2 END,total_elapsed_time DESC;
-    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=12) INSERT #RS34Findings VALUES (12,CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE')=1 OR HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 OR IS_SRVROLEMEMBER('sysadmin')=1 THEN 'OK' ELSE 'REVIEW' END,'Coverage','No matching active requests at sample time');
+INSERT @D12Results SELECT TOP (@D12MaxRows) 12,Status,CONCAT('Session ',session_id),CONCAT('DB=',Database_Name,'; blocker=',blocking_session_id,'; is blocker=',Is_Blocker,'; elapsed ms=',total_elapsed_time,'; wait=',wait_type,'; command=',command,'; open transactions=',open_transaction_count,'; Possible CDC capture (verify job)=',CDC_Candidate,'; program=',program_name,'; query hash=',Query_Hash,'; session state=',SessionState,'; blocked requests=',BlockedRequests,'; oldest user transaction local=',CONVERT(varchar(30),OldestTran,121),'; candidate rows=',CandidateRows,'; output cap=',@D12MaxRows,'; snapshot only'),CandidateRows FROM C
+ORDER BY Is_Blocker DESC,CASE Status WHEN 'WARNING' THEN 0 ELSE 1 END,total_elapsed_time DESC,session_id;
+INSERT #RS34Findings SELECT Check_ID,Status,Item,Finding FROM @D12Results;
+IF EXISTS (SELECT 1 FROM @D12Results WHERE CandidateRows>@D12MaxRows)
+ INSERT #RS34Findings VALUES (12,'REVIEW','Coverage','Candidate rows exceed output cap; run diagnostic 36 for details');
+IF ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'),0)=0 AND ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE'),0)=0 AND ISNULL(IS_SRVROLEMEMBER('sysadmin'),0)=0
+ INSERT #RS34Findings VALUES (12,'REVIEW','Coverage','Full server visibility not established');
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=12) INSERT #RS34Findings VALUES (12,'OK','Coverage','No matching requests or long user transactions at sample time');
 END TRY
 BEGIN CATCH
     INSERT #RS34Findings VALUES (12,'ERROR','Check failed',ERROR_MESSAGE());
@@ -875,10 +888,35 @@ BEGIN CATCH
  INSERT #RS34Findings VALUES (50,'ERROR','Check failed',ERROR_MESSAGE());
 END CATCH;
 
+-- CHECK 13: retained deadlock evidence (no file scan).
+BEGIN TRY
+DECLARE @D13Target xml, @D13Raw nvarchar(max), @D13Now datetimeoffset(7)=TODATETIMEOFFSET(SYSUTCDATETIME(),'+00:00');
+DECLARE @D13Recent bigint=0,@D13Invalid bigint=0,@D13Oldest datetimeoffset(7),@D13Truncated int;
+SELECT @D13Raw=t.target_data FROM sys.dm_xe_sessions x JOIN sys.dm_xe_session_targets t ON x.address=t.event_session_address WHERE x.name='system_health' AND t.target_name='ring_buffer';
+IF DATALENGTH(@D13Raw)<=8388608 SET @D13Target=TRY_CONVERT(xml,@D13Raw);
+IF @D13Target IS NULL
+ INSERT #RS34Findings VALUES (13,'REVIEW','Coverage','system_health ring buffer unavailable, invalid or exceeds 8 MiB parse cap; use targeted XE investigation');
+ELSE
+BEGIN
+ SET @D13Truncated=@D13Target.value('(/RingBufferTarget/@truncated)[1]','int');
+ SELECT @D13Recent=COALESCE(SUM(CONVERT(bigint,CASE WHEN a.EventUTC>=DATEADD(hour,-24,@D13Now) AND a.EventUTC<=@D13Now THEN 1 ELSE 0 END)),0),
+ @D13Invalid=COALESCE(SUM(CONVERT(bigint,CASE WHEN a.EventUTC IS NULL OR a.EventUTC>@D13Now THEN 1 ELSE 0 END)),0)
+ FROM @D13Target.nodes('/RingBufferTarget/event[@name="xml_deadlock_report"]') e(n)
+ CROSS APPLY (SELECT TRY_CONVERT(datetimeoffset(7),e.n.value('(@timestamp)[1]','nvarchar(50)'),127) AS EventUTC) a;
+ SELECT @D13Oldest=MIN(TRY_CONVERT(datetimeoffset(7),e.n.value('(@timestamp)[1]','nvarchar(50)'),127)) FROM @D13Target.nodes('/RingBufferTarget/event') e(n);
+ INSERT #RS34Findings VALUES (13,CASE WHEN @D13Recent>0 THEN 'WARNING' ELSE 'REVIEW' END,'Retained deadlocks',CONCAT('Observed last 24h=',@D13Recent,'; invalid or future deadlock timestamps=',@D13Invalid,'; oldest retained event UTC=',CONVERT(varchar(40),@D13Oldest,127),'; XML truncated=',@D13Truncated,'; retained ring buffer only; zero is not proof of no deadlocks'));
+ IF @D13Invalid>0 OR @D13Truncated=1 OR @D13Oldest IS NULL OR @D13Oldest>DATEADD(hour,-24,@D13Now)
+ INSERT #RS34Findings VALUES (13,'REVIEW','Coverage','Retained history is incomplete or uncertain; use targeted XE file investigation');
+END;
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (13,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+
 -- CHECK 80: local collection coverage (not a health verdict).
 -- Keep this list synchronized with the daily contract as groups are integrated.
 DECLARE @A80Expected TABLE (Check_ID int PRIMARY KEY);
-INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70);
+INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(13),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70);
 INSERT #RS34Findings (Check_ID,Status,Item,Finding)
 SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check produced no rows'
 FROM @A80Expected e WHERE NOT EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID);
@@ -891,7 +929,7 @@ FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID
 IF @ExportInventoryStatus <> 'OK'
     INSERT #RS34Findings VALUES (80,'ERROR',N'Export inventory',N'Inventory collection did not complete; inspect Inventory_Error');
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=80)
-    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 26 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
+    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 27 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
 
 ------------------------------------------------------------
 -- SECTION 23: Single Export Result
