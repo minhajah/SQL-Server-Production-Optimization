@@ -55,3 +55,14 @@ FROM sys.dm_hadr_database_replica_states d
     LEFT JOIN sys.dm_hadr_availability_replica_states r ON r.replica_id=d.replica_id AND r.group_id=d.group_id;
 -- No visible rows is not proof of good health. Check Script 28 for replica-only states.
 -- ETA is queue/rate, not a guaranteed recovery time. Remote data may be stale.
+
+-- Group B: expected database runtime evidence absent for visible replicas.
+    SELECT @@SERVERNAME AS Server_Name, 4 AS Check_ID,'REVIEW' AS Status,CONCAT(g.name,'/',c.database_name,'/',a.replica_server_name) AS Item,
+      CONCAT('Role=',COALESCE(r.role_desc,'UNKNOWN'),'; sync=; mode=',a.availability_mode_desc,
+      '; send KB=; redo KB=; local=',r.is_local,'; issue=MISSING_RUNTIME_EVIDENCE; connected=',COALESCE(r.connected_state_desc,'UNKNOWN')) AS Finding
+    FROM sys.availability_groups g
+    JOIN sys.availability_databases_cluster c ON c.group_id=g.group_id
+    JOIN sys.availability_replicas a ON a.group_id=g.group_id
+    JOIN sys.dm_hadr_availability_replica_states r ON r.group_id=a.group_id AND r.replica_id=a.replica_id
+    WHERE a.availability_mode_desc<>'CONFIGURATION_ONLY'
+      AND NOT EXISTS (SELECT 1 FROM sys.dm_hadr_database_replica_states d WHERE d.group_id=g.group_id AND d.replica_id=a.replica_id AND d.group_database_id=c.group_database_id);

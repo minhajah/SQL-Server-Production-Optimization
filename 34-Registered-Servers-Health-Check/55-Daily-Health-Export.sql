@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-A - V8 development candidate; 106 columns; 24 daily checks
+Revision : 3.0-B - V8 development candidate; 106 columns; 27 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -123,6 +123,17 @@ IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0 INSERT #RS34Findings VALUES (4
     JOIN sys.availability_replicas a ON a.group_id=r.group_id AND a.replica_id=r.replica_id
     WHERE r.connected_state_desc='DISCONNECTED'
       AND NOT EXISTS (SELECT 1 FROM sys.dm_hadr_database_replica_states d WHERE d.group_id=r.group_id AND d.replica_id=r.replica_id);
+
+    INSERT #RS34Findings
+    SELECT 4,'REVIEW',CONCAT(g.name,'/',c.database_name,'/',a.replica_server_name),
+      CONCAT('Role=',COALESCE(r.role_desc,'UNKNOWN'),'; sync=; mode=',a.availability_mode_desc,
+      '; send KB=; redo KB=; local=',r.is_local,'; issue=MISSING_RUNTIME_EVIDENCE; connected=',COALESCE(r.connected_state_desc,'UNKNOWN'))
+    FROM sys.availability_groups g
+    JOIN sys.availability_databases_cluster c ON c.group_id=g.group_id
+    JOIN sys.availability_replicas a ON a.group_id=g.group_id
+    JOIN sys.dm_hadr_availability_replica_states r ON r.group_id=a.group_id AND r.replica_id=a.replica_id
+    WHERE a.availability_mode_desc<>'CONFIGURATION_ONLY'
+      AND NOT EXISTS (SELECT 1 FROM sys.dm_hadr_database_replica_states d WHERE d.group_id=g.group_id AND d.replica_id=a.replica_id AND d.group_database_id=c.group_database_id);
 
 END;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=4) INSERT #RS34Findings VALUES (4,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
@@ -759,10 +770,90 @@ BEGIN CATCH
     SET @ExportInventoryError = ERROR_MESSAGE();
 END CATCH;
 
+-- GROUP B: Check 28
+BEGIN TRY
+ IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0
+    INSERT #RS34Findings VALUES (28,'INFO','Not applicable','HADR disabled; FCI-only quorum requires separate WSFC assessment');
+ ELSE IF NOT EXISTS (SELECT 1 FROM sys.availability_groups)
+    INSERT #RS34Findings VALUES (28,'REVIEW','Coverage','No visible AG metadata; confirm applicability and permissions');
+ ELSE BEGIN
+    INSERT #RS34Findings
+    SELECT 28, CASE WHEN e.endpoint_id IS NULL THEN 'REVIEW'
+ WHEN e.state_desc <> 'STARTED' THEN 'CRITICAL'
+ WHEN t.port IS NULL THEN 'REVIEW' ELSE 'INFO' END,
+ CONCAT(N'HADR endpoint: ',COALESCE(e.name,N'<not visible>')),
+ CONCAT(N'State=',COALESCE(e.state_desc,'UNKNOWN'),'; port=',t.port,
+ '; authentication=',e.connection_auth_desc,'; encryption=',e.encryption_algorithm_desc,
+ '; port must match configured replica URL; no network reachability test performed')
+FROM (VALUES (1)) x(n)
+LEFT JOIN sys.database_mirroring_endpoints e ON 1=1
+LEFT JOIN sys.tcp_endpoints t ON t.endpoint_id=e.endpoint_id;
+    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=28)
+      INSERT #RS34Findings VALUES (28,'REVIEW','Coverage','No visible applicable rows; verify topology, permissions and role');
+ END;
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (28,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+
+-- GROUP B: Check 29
+BEGIN TRY
+ IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0
+    INSERT #RS34Findings VALUES (29,'INFO','Not applicable','HADR disabled; FCI-only quorum requires separate WSFC assessment');
+ ELSE IF NOT EXISTS (SELECT 1 FROM sys.availability_groups)
+    INSERT #RS34Findings VALUES (29,'REVIEW','Coverage','No visible AG metadata; confirm applicability and permissions');
+ ELSE BEGIN
+    INSERT #RS34Findings
+    SELECT 29, CASE WHEN quorum_state=2 THEN 'CRITICAL' WHEN quorum_state=1 THEN 'INFO' ELSE 'REVIEW' END,
+ CONCAT(N'Cluster: ',cluster_name), CONCAT(N'Quorum type=',quorum_type_desc,'; state=',quorum_state_desc,
+ '; verify dynamic votes and witness through WSFC before maintenance') FROM sys.dm_hadr_cluster;
+    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=29)
+      INSERT #RS34Findings VALUES (29,'REVIEW','Coverage','No visible WSFC quorum row; verify topology and permissions');
+    INSERT #RS34Findings
+    SELECT 29, CASE WHEN member_state_desc IN ('NODE_DOWN','FAILED') THEN 'WARNING' ELSE 'INFO' END,
+ CONCAT(N'Cluster member: ',member_name), CONCAT(N'Type=',member_type_desc,'; state=',member_state_desc,'; votes=',number_of_quorum_votes)
+ FROM sys.dm_hadr_cluster_members;
+    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=29)
+      INSERT #RS34Findings VALUES (29,'REVIEW','Coverage','No visible applicable rows; verify topology, permissions and role');
+ END;
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (29,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+
+-- GROUP B: Check 50
+BEGIN TRY
+ IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0
+    INSERT #RS34Findings VALUES (50,'INFO','Not applicable','HADR disabled; FCI-only quorum requires separate WSFC assessment');
+ ELSE IF NOT EXISTS (SELECT 1 FROM sys.availability_groups)
+    INSERT #RS34Findings VALUES (50,'REVIEW','Coverage','No visible AG metadata; confirm applicability and permissions');
+ ELSE BEGIN
+    INSERT #RS34Findings
+    SELECT 50, CASE WHEN c.is_database_joined=0 THEN 'WARNING'
+ WHEN c.is_database_joined IS NULL OR c.is_failover_ready IS NULL THEN 'REVIEW'
+ WHEN a.availability_mode_desc='SYNCHRONOUS_COMMIT' AND c.is_failover_ready=0 THEN 'WARNING'
+ ELSE 'INFO' END,
+ CONCAT(g.name,'/',d.database_name,'/',a.replica_server_name),
+ CONCAT(N'Mode=',a.availability_mode_desc,'; joined=',c.is_database_joined,'; failover ready=',c.is_failover_ready,
+ '; cluster metadata only; verify target role, synchronization, quorum and application readiness')
+ FROM sys.availability_groups g
+ JOIN sys.availability_replicas a ON a.group_id=g.group_id
+ JOIN sys.availability_databases_cluster d ON d.group_id=g.group_id
+ JOIN sys.dm_hadr_availability_replica_states r ON r.group_id=a.group_id AND r.replica_id=a.replica_id
+ LEFT JOIN sys.dm_hadr_database_replica_cluster_states c ON c.replica_id=a.replica_id AND c.group_database_id=d.group_database_id
+ WHERE r.role_desc='SECONDARY';
+    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=50)
+      INSERT #RS34Findings VALUES (50,'REVIEW','Coverage','No visible applicable rows; verify topology, permissions and role');
+ END;
+END TRY
+BEGIN CATCH
+ INSERT #RS34Findings VALUES (50,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+
 -- CHECK 80: local collection coverage (not a health verdict).
 -- Keep this list synchronized with the daily contract as groups are integrated.
 DECLARE @A80Expected TABLE (Check_ID int PRIMARY KEY);
-INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(14),(18),(27),(39),(40),(41),(42),(48),(52),(53),(67),(70);
+INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(14),(18),(27),(28),(29),(39),(40),(41),(42),(48),(50),(52),(53),(67),(70);
 INSERT #RS34Findings (Check_ID,Status,Item,Finding)
 SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check produced no rows'
 FROM @A80Expected e WHERE NOT EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID);
@@ -775,7 +866,7 @@ FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID
 IF @ExportInventoryStatus <> 'OK'
     INSERT #RS34Findings VALUES (80,'ERROR',N'Export inventory',N'Inventory collection did not complete; inspect Inventory_Error');
 IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=80)
-    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 23 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
+    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 26 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
 
 ------------------------------------------------------------
 -- SECTION 23: Single Export Result

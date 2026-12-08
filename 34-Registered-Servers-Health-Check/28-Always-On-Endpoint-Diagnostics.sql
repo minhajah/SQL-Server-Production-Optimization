@@ -14,6 +14,38 @@ USE master;
 GO
 SET NOCOUNT ON;
 
+-- Group B: same bounded daily assessment as Script 55; original diagnostics follow.
+IF OBJECT_ID('tempdb..#RS34BFindings') IS NOT NULL DROP TABLE #RS34BFindings;
+CREATE TABLE #RS34BFindings (Check_ID int, Status varchar(12), Item nvarchar(512), Finding nvarchar(4000));
+-- GROUP B: Check 28
+BEGIN TRY
+ IF CAST(SERVERPROPERTY('IsHadrEnabled') AS int)=0
+    INSERT #RS34BFindings VALUES (28,'INFO','Not applicable','HADR disabled; FCI-only quorum requires separate WSFC assessment');
+ ELSE IF NOT EXISTS (SELECT 1 FROM sys.availability_groups)
+    INSERT #RS34BFindings VALUES (28,'REVIEW','Coverage','No visible AG metadata; confirm applicability and permissions');
+ ELSE BEGIN
+    INSERT #RS34BFindings
+    SELECT 28, CASE WHEN e.endpoint_id IS NULL THEN 'REVIEW'
+ WHEN e.state_desc <> 'STARTED' THEN 'CRITICAL'
+ WHEN t.port IS NULL THEN 'REVIEW' ELSE 'INFO' END,
+ CONCAT(N'HADR endpoint: ',COALESCE(e.name,N'<not visible>')),
+ CONCAT(N'State=',COALESCE(e.state_desc,'UNKNOWN'),'; port=',t.port,
+ '; authentication=',e.connection_auth_desc,'; encryption=',e.encryption_algorithm_desc,
+ '; port must match configured replica URL; no network reachability test performed')
+FROM (VALUES (1)) x(n)
+LEFT JOIN sys.database_mirroring_endpoints e ON 1=1
+LEFT JOIN sys.tcp_endpoints t ON t.endpoint_id=e.endpoint_id;
+    IF NOT EXISTS (SELECT 1 FROM #RS34BFindings WHERE Check_ID=28)
+      INSERT #RS34BFindings VALUES (28,'REVIEW','Coverage','No visible applicable rows; verify topology, permissions and role');
+ END;
+END TRY
+BEGIN CATCH
+ INSERT #RS34BFindings VALUES (28,'ERROR','Check failed',ERROR_MESSAGE());
+END CATCH;
+SELECT @@SERVERNAME AS Server_Name, SYSUTCDATETIME() AS Capture_Time_UTC, Check_ID,Status,Item,Finding FROM #RS34BFindings;
+DROP TABLE #RS34BFindings;
+
+
 ------------------------------------------------------------
 -- SECTION 1: Local instance and HADR endpoint configuration
 ------------------------------------------------------------
