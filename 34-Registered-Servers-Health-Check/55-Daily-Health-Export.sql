@@ -1,4 +1,4 @@
-﻿/*
+/*
 ============================================================
 Project : SQL Server Production Optimization
 Module  : 34 - Registered Servers Health Check
@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 2.1 - Fixed 106-column Excel projection; existing checks retained
+Revision : 2.2 - ASCII single-batch export; 106 columns; existing checks retained
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema remains 55-v2.0 for normalized workbook compatibility.
@@ -15,7 +15,6 @@ Export   : Disable SSMS Add server name/login name to results.
 */
 
 USE master;
-GO
 
 SET NOCOUNT ON;
 SET LOCK_TIMEOUT 5000;
