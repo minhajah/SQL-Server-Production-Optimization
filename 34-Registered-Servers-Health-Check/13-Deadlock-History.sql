@@ -41,5 +41,7 @@ BEGIN CATCH
  INSERT @RS34DStandalone VALUES (13,'ERROR',CASE WHEN ERROR_NUMBER()=1222 THEN 'Lock timeout - collection incomplete' ELSE 'Check failed' END,CONCAT('Error ',ERROR_NUMBER(),'; line ',ERROR_LINE(),'; ',ERROR_MESSAGE()));
 END CATCH;
 SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS Server_Name,SYSUTCDATETIME() AS Capture_Time_UTC,Check_ID,Status,Item,Finding FROM @RS34DStandalone;
-SET LOCK_TIMEOUT @DPrevLock;
+DECLARE @RestoreLockSQL nvarchar(100);
+SET @RestoreLockSQL = N'SET LOCK_TIMEOUT ' + CONVERT(nvarchar(12), @DPrevLock) + N';';
+EXEC sys.sp_executesql @RestoreLockSQL;
 IF @DPrevPriority IS NOT NULL SET DEADLOCK_PRIORITY @DPrevPriority;
