@@ -7,7 +7,7 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 3.0-D - V8 development candidate; 106 columns; 28 daily checks
+Revision : 3.0-E - V8 development candidate; 106 columns; 28 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
            Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
@@ -205,30 +205,37 @@ DECLARE @RSBackupNow datetime=GETDATE(); -- msdb backup dates are server-local
     SELECT d.name AS Database_Name,d.recovery_model_desc,d.state_desc,d.group_database_id,
            b.Full_Date,b.Diff_Date,b.Log_Date
     FROM sys.databases d
+    LEFT JOIN sys.database_recovery_status drs ON drs.database_id=d.database_id
     OUTER APPLY (SELECT
         (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
          WHERE bs.database_name=d.name AND bs.type='D'
+           AND ISNULL(bs.is_damaged,0)=0
+           AND bs.database_guid=drs.database_guid
            AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Full_Date,
         (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
          WHERE bs.database_name=d.name AND bs.type='I'
+           AND ISNULL(bs.is_damaged,0)=0
+           AND bs.database_guid=drs.database_guid
            AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Diff_Date,
         (SELECT MAX(bs.backup_finish_date) FROM msdb.dbo.backupset bs
          WHERE bs.database_name=d.name AND bs.type='L'
+           AND ISNULL(bs.is_damaged,0)=0
+           AND bs.database_guid=drs.database_guid
            AND bs.backup_finish_date>=DATEADD(day,-30,@RSBackupNow)) AS Log_Date) b
     WHERE d.database_id<>2 AND d.source_database_id IS NULL
 ), R AS (
     SELECT *, CASE WHEN state_desc<>'ONLINE' THEN 'Database not online'
          WHEN group_database_id IS NOT NULL THEN 'AG: reconcile replica and PPDM history'
-         WHEN Full_Date IS NULL THEN 'No local full history in 30 days'
+         WHEN Full_Date IS NULL THEN 'No matching undamaged local full history in 30 days (check database identity and backup platform)'
          WHEN Full_Date> @RSBackupNow OR Log_Date>@RSBackupNow OR Diff_Date>@RSBackupNow THEN 'Backup timestamp later than local clock'
          WHEN Full_Date<DATEADD(day,-@RSFullDays,@RSBackupNow) THEN 'Local full older than threshold'
          WHEN recovery_model_desc IN ('FULL','BULK_LOGGED') AND Log_Date IS NULL THEN 'No local log history in 30 days'
          WHEN recovery_model_desc IN ('FULL','BULK_LOGGED') AND Log_Date<DATEADD(minute,-@RSLogMinutes,@RSBackupNow) THEN 'Local log older than threshold'
          WHEN @RSRequireDiff=1 AND (Diff_Date IS NULL OR Diff_Date<DATEADD(hour,-@RSDiffHours,@RSBackupNow)) THEN 'Local differential missing or older than threshold'
-         ELSE 'Local history meets configured thresholds' END AS Reason
+         ELSE 'Matching local history meets example thresholds' END AS Reason
     FROM B
 ), A AS (
-    SELECT *, CASE WHEN Reason='Local history meets configured thresholds' THEN 'OK'
+    SELECT *, CASE WHEN Reason='Matching local history meets example thresholds' THEN 'OK'
                    WHEN state_desc<>'ONLINE' OR group_database_id IS NOT NULL OR @RSLocalHistoryAuthoritative=0 OR Reason='Backup timestamp later than local clock' THEN 'REVIEW'
                    ELSE 'WARNING' END AS Status FROM R
 )
@@ -244,12 +251,38 @@ END CATCH;
 ------------------------------------------------------------
 
 BEGIN TRY
-    INSERT #RS34Findings
-    SELECT 9, 'WARNING',j.name,CONCAT('Failed run date=',h.run_date,'; time=',h.run_time,'; message=',LEFT(h.message,1500)) FROM msdb.dbo.sysjobhistory h JOIN msdb.dbo.sysjobs j ON j.job_id=h.job_id WHERE h.step_id=0 AND h.run_status=0 AND h.run_date>=CONVERT(int,CONVERT(char(8),DATEADD(day,-1,GETDATE()),112)) AND msdb.dbo.agent_datetime(h.run_date,h.run_time)>=DATEADD(hour,-24,GETDATE());
-    IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=9) INSERT #RS34Findings VALUES (9,'INFO','Coverage','No failed outcomes in visible retained 24-hour history; verify Agent permissions');
+DECLARE @EAgentNow datetime2(0)=SYSDATETIME();
+;WITH H AS (
+ SELECT j.name, h.run_status,h.run_date,h.run_time,h.message,
+ TRY_CONVERT(datetime2(0), CONCAT(STUFF(STUFF(CONVERT(char(8),h.run_date),5,0,'-'),8,0,'-'),' ',
+ STUFF(STUFF(RIGHT('000000'+CONVERT(varchar(6),h.run_time),6),3,0,':'),6,0,':'))) AS RunAt
+ FROM msdb.dbo.sysjobhistory h JOIN msdb.dbo.sysjobs j ON j.job_id=h.job_id
+ WHERE h.step_id=0 AND h.run_status IN (0,3)
+ AND h.run_date>=CONVERT(int,CONVERT(char(8),DATEADD(day,-1,@EAgentNow),112))
+), S AS (
+ SELECT j.name, MIN(x.NextAt) AS NextAt
+ FROM msdb.dbo.sysjobs j JOIN msdb.dbo.sysjobschedules js ON j.job_id=js.job_id
+ JOIN msdb.dbo.sysschedules sc ON sc.schedule_id=js.schedule_id
+ CROSS APPLY (SELECT TRY_CONVERT(datetime2(0), CONCAT(STUFF(STUFF(CONVERT(char(8),js.next_run_date),5,0,'-'),8,0,'-'),' ',
+ STUFF(STUFF(RIGHT('000000'+CONVERT(varchar(6),js.next_run_time),6),3,0,':'),6,0,':'))) AS NextAt) x
+ WHERE j.enabled=1 AND sc.enabled=1 AND sc.freq_type IN (4,8,16,32)
+ AND sc.active_start_date<=CONVERT(int,CONVERT(char(8),@EAgentNow,112))
+ AND sc.active_end_date>=CONVERT(int,CONVERT(char(8),@EAgentNow,112))
+ GROUP BY j.name
+), F AS (
+ SELECT 'WARNING' AS Status, name AS Item, CONCAT(CASE run_status WHEN 0 THEN 'Failed' ELSE 'Canceled' END,
+ '; run local=',CONVERT(varchar(30),RunAt,121),'; message=',LEFT(message,1500)) AS Finding
+ FROM H WHERE RunAt BETWEEN DATEADD(hour,-24,@EAgentNow) AND @EAgentNow
+ UNION ALL
+ SELECT 'REVIEW',name,CONCAT('Cached next run local=',CONVERT(varchar(30),NextAt,121),'; more than 60 minutes past; verify Agent, schedule refresh, history and running activity; not proof of missed run')
+ FROM S WHERE NextAt<DATEADD(minute,-60,@EAgentNow)
+ UNION ALL SELECT 'REVIEW','Job metadata visibility','Non-sysadmin: verify visibility of all jobs, schedules and history' WHERE ISNULL(IS_SRVROLEMEMBER('sysadmin'),0)<>1
+ UNION ALL SELECT 'INFO','Coverage','Only retained failure/cancel outcomes and stale cached recurring schedules assessed; no guarantee all expected runs occurred'
+)
+INSERT #RS34Findings SELECT 9,Status,Item,Finding FROM F;
 END TRY
 BEGIN CATCH
-    INSERT #RS34Findings VALUES (9,'ERROR','Check failed',ERROR_MESSAGE());
+ INSERT #RS34Findings VALUES (9,'ERROR','Check failed',ERROR_MESSAGE());
 END CATCH;
 
 ------------------------------------------------------------
@@ -471,6 +504,7 @@ DECLARE @RSIndexDays int=8, @RSStatsDays int=8, @RSIntegrityDays int=8,
            (SELECT 1 FROM msdb.dbo.sysjobschedules js
             JOIN msdb.dbo.sysschedules sc ON sc.schedule_id=js.schedule_id
             WHERE js.job_id=j.job_id AND sc.enabled=1
+              AND sc.active_start_date <= CONVERT(int,CONVERT(char(8),GETDATE(),112))
               AND sc.active_end_date >= CONVERT(int,CONVERT(char(8),GETDATE(),112)))
            THEN 1 ELSE 0 END AS HasEnabledSchedule,
            h.run_status AS LastOutcome,
@@ -500,7 +534,7 @@ DECLARE @RSIndexDays int=8, @RSStatsDays int=8, @RSIntegrityDays int=8,
     GROUP BY c.Category,c.MaxAgeDays
 ), Findings AS
 (
-    SELECT CASE WHEN CandidateCount=0 OR EnabledCount=0 OR ScheduledCount=0 OR RecentCount=0 OR FailedCount>0 THEN 'REVIEW' ELSE 'INFO' END AS Status,
+    SELECT CASE WHEN CandidateCount=0 OR EnabledCount=0 OR ScheduledCount=0 OR RecentCount=0 OR FailedCount>0 OR RecentCount<EnabledCount THEN 'REVIEW' ELSE 'INFO' END AS Status,
            CONVERT(nvarchar(512),Category) AS Item,
            CONVERT(nvarchar(4000),CONCAT('Candidate jobs=',CandidateCount,'; enabled=',EnabledCount,
                 '; enabled schedule=',ScheduledCount,'; recent successful job outcomes=',RecentCount,

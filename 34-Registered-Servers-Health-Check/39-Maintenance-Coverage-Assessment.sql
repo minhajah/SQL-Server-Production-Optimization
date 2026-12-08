@@ -34,6 +34,7 @@ DECLARE @RSIndexDays int=8, @RSStatsDays int=8, @RSIntegrityDays int=8,
            (SELECT 1 FROM msdb.dbo.sysjobschedules js
             JOIN msdb.dbo.sysschedules sc ON sc.schedule_id=js.schedule_id
             WHERE js.job_id=j.job_id AND sc.enabled=1
+              AND sc.active_start_date <= CONVERT(int,CONVERT(char(8),GETDATE(),112))
               AND sc.active_end_date >= CONVERT(int,CONVERT(char(8),GETDATE(),112)))
            THEN 1 ELSE 0 END AS HasEnabledSchedule,
            h.run_status AS LastOutcome,
@@ -63,7 +64,7 @@ DECLARE @RSIndexDays int=8, @RSStatsDays int=8, @RSIntegrityDays int=8,
     GROUP BY c.Category,c.MaxAgeDays
 ), Findings AS
 (
-    SELECT CASE WHEN CandidateCount=0 OR EnabledCount=0 OR ScheduledCount=0 OR RecentCount=0 OR FailedCount>0 THEN 'REVIEW' ELSE 'INFO' END AS Status,
+    SELECT CASE WHEN CandidateCount=0 OR EnabledCount=0 OR ScheduledCount=0 OR RecentCount=0 OR FailedCount>0 OR RecentCount<EnabledCount THEN 'REVIEW' ELSE 'INFO' END AS Status,
            CONVERT(nvarchar(512),Category) AS Item,
            CONVERT(nvarchar(4000),CONCAT('Candidate jobs=',CandidateCount,'; enabled=',EnabledCount,
                 '; enabled schedule=',ScheduledCount,'; recent successful job outcomes=',RecentCount,
