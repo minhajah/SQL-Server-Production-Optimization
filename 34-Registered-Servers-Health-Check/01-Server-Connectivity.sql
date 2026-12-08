@@ -32,5 +32,7 @@ SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS Server_Name, @RSUp
  DATEADD(SECOND, -CONVERT(int, (ms_ticks / 1000) % 86400),
         DATEADD(DAY, -CONVERT(int, ms_ticks / 86400000), @RSUptimeCaptureUTC)) AS Estimated_Windows_Start_Time_UTC,
  CAST(ms_ticks / 86400000.0 AS decimal(19,2)) AS Windows_Uptime_Days,
- CAST((ms_ticks - sqlserver_start_time_ms_ticks) / 86400000.0 AS decimal(19,2)) AS SQL_Uptime_Days
+ CAST((ms_ticks - sqlserver_start_time_ms_ticks) / 86400000.0 AS decimal(19,2)) AS SQL_Uptime_Days,
+ CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateLevel')) AS CU_Level,
+ CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateReference')) AS KB_Reference
 FROM sys.dm_os_sys_info;

@@ -7,10 +7,10 @@ Purpose : Single-grid daily health export for Excel
 Type    : Read-Only Monitoring Assessment
 Impact  : Controlled - validate history and DMV overhead
 Frequency: Daily (Proposed)
-Revision : 2.3 - Adds Check 52 patch assessment; 106 columns; 23 daily checks
+Revision : 3.0-A - V8 development candidate; 106 columns; 24 daily checks
 Export   : Disable SSMS Add server name/login name to results.
            [Server Name] is supplied by SQL (instance identity, not SSMS alias).
-           Export_Schema remains 55-v2.0 for normalized workbook compatibility.
+           Export_Schema 55-v3.0-dev; NOT compatible with locked V7 daily coverage.
 ============================================================
 */
 
@@ -57,7 +57,7 @@ END CATCH;
 
 BEGIN TRY
     INSERT #RS34Findings
-    SELECT 2, CASE WHEN status_desc='Running' THEN 'OK' ELSE 'WARNING' END, servicename, CONCAT(status_desc,'; startup=',startup_type_desc) FROM sys.dm_server_services;
+    SELECT 2, CASE WHEN status_desc='Running' THEN 'OK' WHEN status_desc IS NULL OR startup_type_desc IS NULL THEN 'REVIEW' WHEN startup_type_desc='Automatic' THEN 'WARNING' ELSE 'REVIEW' END, servicename, CONCAT(status_desc,'; startup=',startup_type_desc) FROM sys.dm_server_services;
     IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=2) INSERT #RS34Findings VALUES (2,'REVIEW','Coverage','No rows returned; verify applicability, permissions and expected objects');
 END TRY
 BEGIN CATCH
@@ -705,11 +705,11 @@ BEGIN TRY
              OR (@P52Branch='GDR' AND ((@P52Major IN (14,15) AND @P52ApprovedBuild BETWEEN 2000 AND 2999)
                  OR (@P52Major IN (16,17) AND @P52ApprovedBuild BETWEEN 1001 AND 1999)))))
         SELECT @P52Status='ERROR',@P52Reason=N'Invalid approved baseline configuration';
+    ELSE IF @P52ApprovedBuild IS NULL AND (DATEDIFF(day,@P52ReferenceDate,CONVERT(date,SYSUTCDATETIME()))>@P52MaxReferenceAge OR @P52ReferenceDate>CONVERT(date,SYSUTCDATETIME()))
+        SELECT @P52Status='REVIEW',@P52Reason=N'Published reference date is stale or future; refresh patch targets';
     ELSE IF @P52Build<@P52TargetBuild OR (@P52Build=@P52TargetBuild AND @P52Revision<@P52TargetRevision)
         SELECT @P52Status=CASE WHEN @P52Deadline IS NOT NULL AND CONVERT(date,SYSUTCDATETIME())>@P52Deadline THEN 'CRITICAL' ELSE 'WARNING' END,
             @P52Reason=CASE WHEN @P52Branch='CU' THEN N'CU update required - below selected target' ELSE N'GDR security update required - below selected target' END;
-    ELSE IF @P52ApprovedBuild IS NULL AND DATEDIFF(day,@P52ReferenceDate,CONVERT(date,SYSUTCDATETIME()))>@P52MaxReferenceAge
-        SELECT @P52Status='REVIEW',@P52Reason=N'Published reference is stale; refresh patch targets';
     ELSE IF @P52ApprovedBuild IS NULL
         SELECT @P52Status='INFO',@P52Reason=N'Meets published reference; approved policy not configured';
     ELSE
@@ -720,6 +720,7 @@ BEGIN TRY
         N'; installed build=',COALESCE(@P52Version,N'UNKNOWN'),N'; installed CU=',COALESCE(@P52CU,N'NULL'),
         N'; branch=',@P52Branch,N'; target build=',CASE WHEN @P52TargetBuild IS NULL THEN N'N/A' ELSE CONCAT(@P52Major,N'.0.',@P52TargetBuild,N'.',@P52TargetRevision) END,
         N'; target type=',CASE WHEN @P52ApprovedBuild IS NULL THEN N'Published reference (not approved policy)' ELSE N'Approved policy' END,
+        N'; published build=',CASE WHEN @P52RefBuild IS NULL THEN N'N/A' ELSE CONCAT(@P52Major,N'.0.',@P52RefBuild,N'.',@P52RefRevision) END,
         N'; published update=',COALESCE(@P52Label,'N/A'),N'; reference date=',CONVERT(char(10),@P52ReferenceDate,23),
         N'; deadline UTC=',COALESCE(CONVERT(char(10),@P52Deadline,23),'N/A'),N'; verify applicable KB and change approval'));
 END TRY
@@ -758,6 +759,24 @@ BEGIN CATCH
     SET @ExportInventoryError = ERROR_MESSAGE();
 END CATCH;
 
+-- CHECK 80: local collection coverage (not a health verdict).
+-- Keep this list synchronized with the daily contract as groups are integrated.
+DECLARE @A80Expected TABLE (Check_ID int PRIMARY KEY);
+INSERT @A80Expected VALUES (1),(2),(3),(4),(5),(7),(8),(9),(10),(11),(12),(14),(18),(27),(39),(40),(41),(42),(48),(52),(53),(67),(70);
+INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check produced no rows'
+FROM @A80Expected e WHERE NOT EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID);
+INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+SELECT 80,'ERROR',CONCAT('Check ',e.Check_ID),N'Expected check reported an execution error; inspect original findings'
+FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID AND f.Status='ERROR');
+INSERT #RS34Findings (Check_ID,Status,Item,Finding)
+SELECT 80,'REVIEW',CONCAT('Check ',e.Check_ID),N'Coverage fallback returned; verify applicability and visibility'
+FROM @A80Expected e WHERE EXISTS (SELECT 1 FROM #RS34Findings f WHERE f.Check_ID=e.Check_ID AND f.Item=N'Coverage' AND f.Status='REVIEW');
+IF @ExportInventoryStatus <> 'OK'
+    INSERT #RS34Findings VALUES (80,'ERROR',N'Export inventory',N'Inventory collection did not complete; inspect Inventory_Error');
+IF NOT EXISTS (SELECT 1 FROM #RS34Findings WHERE Check_ID=80)
+    INSERT #RS34Findings VALUES (80,'INFO',N'Local coverage',N'All 23 expected check IDs returned rows without explicit execution errors or coverage fallback; object visibility and external expected server coverage are not proven');
+
 ------------------------------------------------------------
 -- SECTION 23: Single Export Result
 ------------------------------------------------------------
@@ -772,7 +791,7 @@ SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS [Server Name],
        Check_ID, Status, Item, Finding,
        CONVERT(char(36), @ExportRunID) AS Instance_Run_ID,
        @ExportStartedUTC AS Collection_Start_UTC,
-       '55-v2.0' AS Export_Schema,
+       '55-v3.0-dev' AS Export_Schema,
        @ExportHost AS Host_Name,
        @ExportVersion AS SQL_Version,
        @ExportLevel AS Product_Level,
